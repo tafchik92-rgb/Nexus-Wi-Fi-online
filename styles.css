@@ -1345,3 +1345,113 @@ html { overflow-x: hidden; }
   border-radius: 3px;
 }
 
+/* ---------------- Operational Expenses & Net Profit ---------------- */
+.exp-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+@media (max-width: 520px) {
+  .exp-form-row { grid-template-columns: 1fr; }
+}
+.exp-cat-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  align-items: center;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  background: rgba(4, 8, 16, 0.48);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+.exp-cat-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.exp-cat-k {
+  font: 700 10px/1 var(--font-ui);
+  letter-spacing: 0.14em;
+  color: var(--ink-3);
+}
+.exp-cat-v {
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.exp-cat-c {
+  font: 500 10.5px/1 var(--font-mono);
+  color: var(--ink-3);
+}
+.repeat-exp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+.repeat-exp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 14px;
+  background: rgba(4, 8, 16, 0.55);
+  border: 1px solid var(--line);
+}
+.repeat-exp-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+}
+.repeat-exp-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--acc);
+  flex: 0 0 auto;
+}
+.repeat-exp-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.repeat-exp-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.repeat-exp-meta {
+  font: 500 11px/1.3 var(--font-mono);
+  color: var(--ink-3);
+}
+.repeat-exp-amt-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 120px;
+  flex: 0 0 auto;
+}
+.repeat-exp-amt {
+  padding: 7px 10px;
+  text-align: right;
+}
+@media (max-width: 560px) {
+  .repeat-exp-row { flex-direction: column; align-items: stretch; }
+  .repeat-exp-amt-wrap { width: 100%; }
+}
+.tile-bad::before { background: var(--bad); }
+.tile-bad .tile-value { color: var(--bad); text-shadow: 0 0 22px rgba(255, 92, 106, 0.25); }
+.profit-pos { color: var(--ok); font-weight: 700; }
+.profit-neg { color: var(--bad); font-weight: 700; }
+.exp-cat-name { margin-left: 8px; }
+
+

@@ -1095,6 +1095,9 @@ function renderAdminReports() {
   const period = $("#rep-period").value || monthKey(new Date());
   const site = currentSiteId();
   const overall = buildReport(null, period, site);
+  const expSummary = buildExpenseSummary(period, site);
+  const netProfit = Math.round((overall.totalCashCollected - expSummary.total) * 100) / 100;
+
   const periodSales = db.sales.filter((s) => inSite(s, site) && inPeriod(s.soldAt, period) && !isReversed(s));
   const periodCashCounts = countByVoucherGroup(periodSales.filter((s) => s.pay === "cash"));
   const periodCreditCounts = countByVoucherGroup(periodSales.filter((s) => s.pay === "credit"));
@@ -1107,6 +1110,16 @@ function renderAdminReports() {
       <p class="tile-value">${moneyCompact(overall.totalCashCollected)}</p>
       <p class="tile-sub">SALES ${money(overall.cashSalesTotal)} · SETTLEMENTS ${money(overall.debtCollected)}</p>
       ${renderTileGroupBreakdown(periodCashCounts, "CASH SALES QTY BY GROUP")}
+    </div>
+    <div class="tile ${expSummary.total > 0 ? "tile-warn" : ""}">
+      <p class="tile-label">OPERATING EXPENSES</p>
+      <p class="tile-value">${moneyCompact(expSummary.total)}</p>
+      <p class="tile-sub">${expSummary.count} ENTR${expSummary.count === 1 ? "Y" : "IES"} · SALARIES ${money(expSummary.byCategory.salaries.total)} · PLANS ${money(expSummary.byCategory.data_plan.total)}</p>
+    </div>
+    <div class="tile ${netProfit >= 0 ? "tile-hero" : "tile-bad"}">
+      <p class="tile-label">NET PROFIT</p>
+      <p class="tile-value">${moneyCompact(netProfit)}</p>
+      <p class="tile-sub">CASH ${money(overall.totalCashCollected)} − EXPENSES ${money(expSummary.total)}</p>
     </div>
     <div class="tile tile-warn">
       <p class="tile-label">CREDIT ISSUED</p>
@@ -1146,6 +1159,37 @@ function renderAdminReports() {
     </tr>`;
   }).join("") || `<tr><td colspan="8" class="cell-none">NO ACTIVITY IN ${fmtMonth(period)}</td></tr>`;
 
+  const expBadge = $("#rep-exp-badge");
+  if (expBadge) {
+    expBadge.textContent = `${fmtMonth(period)} · ${site ? siteName(site) : "ALL SITES + GENERAL"}`;
+  }
+  const expTbody = $("#rep-exp-tbody");
+  if (expTbody) {
+    expTbody.innerHTML = EXPENSE_CATEGORY_ORDER.map((cat) => {
+      const info = expSummary.byCategory[cat] || { count: 0, total: 0 };
+      return `<tr>
+        <td>${expenseCategoryChip(cat)} <span class="dim exp-cat-name">${esc(EXPENSE_CATEGORIES[cat].label)}</span></td>
+        <td class="num">${info.count}</td>
+        <td class="num">${money(info.total)}</td>
+      </tr>`;
+    }).join("") + `
+      <tr class="row-total">
+        <td>TOTAL OPERATING EXPENSES</td>
+        <td class="num">${expSummary.count}</td>
+        <td class="num owed-strong">${money(expSummary.total)}</td>
+      </tr>
+      <tr>
+        <td>TOTAL CASH COLLECTED (GROSS INFLOW)</td>
+        <td class="num">${overall.cashCount + overall.paymentsCount}</td>
+        <td class="num strong">${money(overall.totalCashCollected)}</td>
+      </tr>
+      <tr class="row-total">
+        <td>NET PROFIT (CASH COLLECTED − EXPENSES)</td>
+        <td class="num">—</td>
+        <td class="num ${netProfit >= 0 ? "profit-pos" : "profit-neg"}">${money(netProfit)}</td>
+      </tr>`;
+  }
+
   const closings = db.closings
     .filter((c) => c.period === period && (!site || c.siteId === site))
     .sort((a, b) => b.generatedAt.localeCompare(a.generatedAt));
@@ -1172,8 +1216,17 @@ function exportReportCSV() {
       closedLabel(u.id, period, site)]);
   }
   const o = buildReport(null, period, site);
+  const exp = buildExpenseSummary(period, site);
+  const netProfit = Math.round((o.totalCashCollected - exp.total) * 100) / 100;
   rows.push([], ["TOTAL", "", o.salesCount, o.cashSalesTotal, o.debtCollected,
     o.totalCashCollected, o.creditIssued, o.unpaidFromPeriod, ""]);
+  rows.push([], ["OPERATING EXPENSES", "Entries", "Amount"]);
+  for (const cat of EXPENSE_CATEGORY_ORDER) {
+    const info = exp.byCategory[cat] || { count: 0, total: 0 };
+    rows.push([EXPENSE_CATEGORIES[cat].label, info.count, info.total]);
+  }
+  rows.push(["TOTAL OPERATING EXPENSES", exp.count, exp.total]);
+  rows.push(["NET PROFIT (CASH COLLECTED - OPERATING EXPENSES)", "", netProfit]);
   downloadCSV(`nexus-pos-report-${period}.csv`, rows);
   toast(`Exported the ${fmtMonth(period)} report`);
 }
@@ -1414,6 +1467,409 @@ function exportCashLedgerCSV() {
       c.recordedByName, c.recordedByRole, c.voidedAt || "", c.voidReason || ""]),
   ]);
   toast("Exported the cash-out ledger");
+}
+
+/* ------------------------------------------------------------
+   Operational Expenses (admin-only, append-only)
+   ------------------------------------------------------------ */
+function syncExpenseFormCategory() {
+  const catSel = $("#exp-cat");
+  if (!catSel) return;
+  const cat = catSel.value || "salaries";
+  const staffWrap = $("#exp-staff-wrap");
+  if (staffWrap) staffWrap.hidden = cat !== "salaries";
+
+  const rec = $("#exp-recurring");
+  if (rec && EXPENSE_CATEGORIES[cat]) {
+    rec.checked = !!EXPENSE_CATEGORIES[cat].recurringDefault;
+  }
+
+  const titleEl = $("#exp-title");
+  if (titleEl) {
+    const placeholders = {
+      salaries:  "e.g. Monthly Salary — Kira Vance",
+      data_plan: "e.g. Starlink Business Monthly Plan",
+      licenses:  "e.g. Hotspot Controller / Software License",
+      hardware:  "e.g. MikroTik Router / Thermal Printer",
+      other:     "e.g. Kiosk Rent / Power / Maintenance",
+    };
+    titleEl.placeholder = placeholders[cat] || "Expense description…";
+  }
+}
+
+function renderExpenseFormSelectors() {
+  const staffSel = $("#exp-staff");
+  if (staffSel) {
+    const keepStaff = staffSel.value;
+    const staff = db.users
+      .slice()
+      .sort((a, b) => (a.status === b.status ? a.name.localeCompare(b.name) : a.status === "active" ? -1 : 1));
+    staffSel.innerHTML = `<option value="">— Select staff member (optional) —</option>` +
+      staff.map((u) => `<option value="${u.id}">${esc(u.name)} · ${esc(u.code)}${u.status !== "active" ? " (INACTIVE)" : ""}</option>`).join("");
+    staffSel.value = staff.some((u) => u.id === keepStaff) ? keepStaff : "";
+  }
+
+  const siteSel = $("#exp-site");
+  if (siteSel) {
+    const hadOptions = siteSel.options.length > 0;
+    const keepSite = siteSel.value;
+    const sites = db.sites.slice().sort((a, b) => a.name.localeCompare(b.name));
+    siteSel.innerHTML = `<option value="">ALL SITES / GENERAL</option>` +
+      sites.map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(s.code)})${s.status !== "active" ? " · CLOSED" : ""}</option>`).join("");
+    if (hadOptions && (!keepSite || sites.some((s) => s.id === keepSite))) {
+      siteSel.value = keepSite;
+    } else {
+      siteSel.value = currentSiteId() || "";
+    }
+  }
+}
+
+function filteredExpenses() {
+  const site = currentSiteId();
+  const f = ui.expFilters || { q: "", cat: "all", period: "", status: "active" };
+  const q = String(f.q || "").trim().toLowerCase();
+
+  return (db.expenses || []).filter((e) => {
+    if (site && (e.siteId || "") !== site) return false;
+    if (f.cat && f.cat !== "all" && e.category !== f.cat) return false;
+    if (f.period && e.period !== f.period) return false;
+    if (f.status === "active" && e.voidedAt) return false;
+    if (f.status === "voided" && !e.voidedAt) return false;
+    if (q) {
+      const catInfo = EXPENSE_CATEGORIES[e.category] || {};
+      const hay = [
+        e.title, e.staffName, e.reference, e.notes, e.recordedByName,
+        e.siteId ? siteName(e.siteId) : "ALL SITES GENERAL",
+        catInfo.label || e.category,
+      ].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }).slice().sort((a, b) =>
+    String(b.spentAt || b.createdAt || "").localeCompare(String(a.spentAt || a.createdAt || ""))
+    || String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+}
+
+function renderExpenses() {
+  if (!$("#sub-expenses")) return;
+  renderExpenseFormSelectors();
+  const staffWrap = $("#exp-staff-wrap");
+  const catSel = $("#exp-cat");
+  if (staffWrap && catSel) staffWrap.hidden = catSel.value !== "salaries";
+
+  const site = currentSiteId();
+  const f = ui.expFilters || { q: "", cat: "all", period: "", status: "active" };
+  const rows = filteredExpenses();
+
+  // KPI tiles reflect active expenses in the selected period + site scope
+  const kpiSummary = buildExpenseSummary(f.period || "", site);
+  const byCat = kpiSummary.byCategory;
+  const periodLabel = f.period ? fmtMonth(f.period) : "ALL MONTHS";
+  const scopeLabel = site ? siteName(site) : "ALL SITES + GENERAL";
+
+  $("#exp-tiles").innerHTML = `
+    <div class="tile ${kpiSummary.total > 0 ? "tile-warn" : ""}">
+      <p class="tile-label">TOTAL EXPENSES</p>
+      <p class="tile-value">${money(kpiSummary.total)}</p>
+      <p class="tile-sub">${kpiSummary.count} ACTIVE ENTR${kpiSummary.count === 1 ? "Y" : "IES"} · ${esc(periodLabel)}</p>
+    </div>
+    <div class="tile">
+      <p class="tile-label">AGENT SALARIES</p>
+      <p class="tile-value">${money(byCat.salaries.total)}</p>
+      <p class="tile-sub">${byCat.salaries.count} PAYROLL RECORD${byCat.salaries.count === 1 ? "" : "S"} · ${esc(scopeLabel)}</p>
+    </div>
+    <div class="tile">
+      <p class="tile-label">PLANS &amp; LICENSES</p>
+      <p class="tile-value">${money(byCat.data_plan.total + byCat.licenses.total)}</p>
+      <p class="tile-sub">DATA ${money(byCat.data_plan.total)} · LICENSES ${money(byCat.licenses.total)}</p>
+    </div>
+    <div class="tile">
+      <p class="tile-label">HARDWARE &amp; OTHER</p>
+      <p class="tile-value">${money(byCat.hardware.total + byCat.other.total)}</p>
+      <p class="tile-sub">HW ${money(byCat.hardware.total)} · OTHER ${money(byCat.other.total)}</p>
+    </div>`;
+
+  const catSummaryEl = $("#exp-cat-summary");
+  if (catSummaryEl) {
+    catSummaryEl.innerHTML = EXPENSE_CATEGORY_ORDER.map((k) => {
+      const meta = EXPENSE_CATEGORIES[k];
+      const info = byCat[k] || { count: 0, total: 0 };
+      return `<span class="exp-cat-pill">
+        <span class="exp-cat-k">${esc(meta.short)}</span>
+        <b class="exp-cat-v mono">${money(info.total)}</b>
+        <span class="exp-cat-c">(${info.count})</span>
+      </span>`;
+    }).join("");
+  }
+
+  const voidedCount = rows.filter((r) => r.voidedAt).length;
+  const activeCount = rows.length - voidedCount;
+  const badge = $("#exp-count-badge");
+  if (badge) {
+    badge.textContent = `${activeCount} ACTIVE` + (voidedCount ? ` · ${voidedCount} VOIDED` : "");
+  }
+  const resetBtn = $("#btn-exp-reset");
+  if (resetBtn) {
+    resetBtn.hidden = !(f.q || f.cat !== "all" || f.period || f.status !== "active");
+  }
+
+  const tbody = $("#exp-tbody");
+  const empty = $("#exp-empty");
+  if (rows.length === 0) {
+    tbody.innerHTML = "";
+    if (empty) empty.hidden = false;
+    return;
+  }
+  if (empty) empty.hidden = true;
+
+  tbody.innerHTML = rows.map((e) => {
+    const siteLabel = e.siteId ? siteName(e.siteId) : "GENERAL (ALL SITES)";
+    const methodLabel = PAY_METHODS[e.method] || String(e.method || "CASH").toUpperCase();
+    return `
+      <tr class="${e.voidedAt ? "row-reversed" : ""}">
+        <td class="cell-date">${fmtDate(e.spentAt)}<span class="cell-sub">${esc(fmtMonth(e.period))}</span></td>
+        <td>${expenseCategoryChip(e.category)}${e.recurring ? `<span class="cell-sub">↻ MONTHLY</span>` : ""}</td>
+        <td>
+          <span class="strong cell-code">${esc(e.title)}</span>
+          ${e.staffName ? `<span class="cell-sub">Staff: ${esc(e.staffName)}</span>` : ""}
+          ${e.notes ? `<span class="cell-sub">${esc(e.notes)}</span>` : ""}
+          ${e.voidedAt ? `<span class="rev-note">VOIDED by ${esc(e.voidedByName || "—")} — ${esc(e.voidReason || "")}</span>` : ""}
+        </td>
+        <td>${esc(siteLabel)}</td>
+        <td class="num strong">${money(e.amount)}</td>
+        <td>${esc(methodLabel)}${e.reference ? `<span class="cell-sub mono">${esc(e.reference)}</span>` : ""}</td>
+        <td>${esc(e.recordedByName || "—")}</td>
+        <td class="row-actions">${e.voidedAt ? `<span class="dim">VOIDED</span>` : `<button type="button" class="row-act danger" data-action="void-expense" data-id="${e.id}">VOID</button>`}</td>
+      </tr>`;
+  }).join("");
+}
+
+function submitExpense(form) {
+  if (!isAdmin()) return toast("Administrators only", "err");
+  const category = $("#exp-cat").value;
+  const staffId = category === "salaries" ? ($("#exp-staff").value || "") : "";
+  const title = $("#exp-title").value.trim();
+  const siteId = $("#exp-site").value || "";
+  const period = $("#exp-period").value || monthKey(new Date());
+  const dateStr = $("#exp-date").value || dayKey(new Date());
+  const amount = parseFloat($("#exp-amount").value);
+  const method = $("#exp-method").value || "cash";
+  const reference = $("#exp-ref").value.trim();
+  const notes = $("#exp-notes").value.trim();
+  const recurring = $("#exp-recurring").checked;
+
+  if (!title) return toast("Enter an expense description or payee", "err");
+  if (!/^\d{4}-\d{2}$/.test(period)) return toast("Choose a valid accounting month", "err");
+  if (!(amount > 0)) return toast("Enter an amount greater than $0", "err");
+
+  const spentAt = /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+    ? new Date(`${dateStr}T12:00:00`).toISOString()
+    : new Date().toISOString();
+
+  const me = currentUser();
+  const exp = recordExpense({
+    category, title, staffId, siteId, period, spentAt, amount,
+    method, reference, recurring, notes,
+    byUserId: me ? me.id : Backend.uid,
+  });
+  if (!exp) return toast("Could not record expense", "err");
+
+  $("#exp-title").value = "";
+  $("#exp-amount").value = "";
+  $("#exp-ref").value = "";
+  $("#exp-notes").value = "";
+  if (staffId) $("#exp-staff").value = "";
+
+  // Ensure the ledger filter shows the newly logged period if another month was selected
+  if (ui.expFilters && ui.expFilters.period && ui.expFilters.period !== exp.period) {
+    ui.expFilters.period = exp.period;
+    const fp = $("#exp-f-period");
+    if (fp) fp.value = exp.period;
+  }
+
+  renderAll();
+  toast(`Recorded ${money(exp.amount)} · ${exp.title} (${fmtMonth(exp.period)})`);
+}
+
+function openVoidExpense(id) {
+  const exp = (db.expenses || []).find((x) => x.id === id);
+  if (!exp) return;
+  if (exp.voidedAt) return toast("That expense is already voided", "err");
+  ui.voidExpenseId = id;
+  $("#voidexp-what").textContent =
+    `${money(exp.amount)} — ${exp.title} (${fmtMonth(exp.period)}), recorded ${fmtDate(exp.spentAt)}.`;
+  $("#voidexp-reason").value = "";
+  $("#voidexp-err").hidden = true;
+  $("#modal-voidexp").hidden = false;
+  setTimeout(() => $("#voidexp-reason").focus(), 40);
+}
+
+function submitVoidExpense() {
+  const exp = (db.expenses || []).find((x) => x.id === ui.voidExpenseId);
+  const reason = $("#voidexp-reason").value.trim();
+  const fail = (msg) => {
+    const err = $("#voidexp-err");
+    err.textContent = msg;
+    err.hidden = false;
+  };
+  if (!exp) return fail("That expense entry is no longer present.");
+  if (!isAdmin()) return fail("Administrators only.");
+  if (!reason) return fail("Enter a reason — it stays on the audit record.");
+
+  const me = currentUser();
+  const res = voidExpense(exp.id, reason, me ? me.id : Backend.uid);
+  if (!res) return fail("Could not void this expense.");
+
+  $("#modal-voidexp").hidden = true;
+  renderAll();
+  toast(`Voided ${money(exp.amount)} · ${exp.title}`);
+}
+
+function renderRepeatExpenseCandidates() {
+  const targetPeriod = ($("#repeatexp-period") && $("#repeatexp-period").value) || monthKey(new Date());
+  const prev = prevMonthKey(targetPeriod);
+  const site = currentSiteId();
+  const candidates = recurringExpenseCandidates(targetPeriod, site);
+
+  $("#repeatexp-sub").textContent =
+    `CARRYING RECURRING ITEMS FROM ${fmtMonth(prev)} INTO ${fmtMonth(targetPeriod)}${site ? ` (${siteName(site)})` : ""}`;
+  $("#repeatexp-err").hidden = true;
+
+  const list = $("#repeatexp-list");
+  const empty = $("#repeatexp-empty");
+  const confirmBtn = $("#repeatexp-confirm");
+
+  if (!candidates.length) {
+    list.innerHTML = "";
+    empty.hidden = false;
+    confirmBtn.disabled = true;
+    return;
+  }
+
+  empty.hidden = true;
+  confirmBtn.disabled = false;
+  list.innerHTML = candidates.map((c) => {
+    const siteLabel = c.siteId ? siteName(c.siteId) : "GENERAL";
+    return `
+      <div class="repeat-exp-row" data-exp-id="${c.id}">
+        <label class="repeat-exp-check">
+          <input type="checkbox" class="repeat-exp-cb" data-id="${c.id}" checked />
+          <div class="repeat-exp-info">
+            <div class="repeat-exp-top">
+              ${expenseCategoryChip(c.category)}
+              <span class="strong">${esc(c.title)}</span>
+            </div>
+            <div class="repeat-exp-meta">${esc(siteLabel)} · ${esc(PAY_METHODS[c.method] || c.method)}${c.staffName ? ` · ${esc(c.staffName)}` : ""}</div>
+          </div>
+        </label>
+        <div class="repeat-exp-amt-wrap">
+          <label class="lbl" for="rep-amt-${c.id}">AMOUNT</label>
+          <input type="number" id="rep-amt-${c.id}" class="field mono repeat-exp-amt" min="0.01" step="0.01" value="${c.amount}" />
+        </div>
+      </div>`;
+  }).join("");
+}
+
+function openRepeatExpensesModal() {
+  if (!isAdmin()) return toast("Administrators only", "err");
+  const defaultPeriod = (ui.expFilters && ui.expFilters.period) || $("#exp-period").value || monthKey(new Date());
+  $("#repeatexp-period").value = defaultPeriod;
+  renderRepeatExpenseCandidates();
+  $("#modal-repeatexp").hidden = false;
+}
+
+function submitRepeatExpenses() {
+  if (!isAdmin()) return toast("Administrators only", "err");
+  const targetPeriod = $("#repeatexp-period").value || monthKey(new Date());
+  if (!/^\d{4}-\d{2}$/.test(targetPeriod)) {
+    $("#repeatexp-err").textContent = "Select a valid target month.";
+    $("#repeatexp-err").hidden = false;
+    return;
+  }
+
+  const site = currentSiteId();
+  const candidates = recurringExpenseCandidates(targetPeriod, site);
+  const byId = new Map(candidates.map((c) => [c.id, c]));
+  const selected = $$(".repeat-exp-cb:checked", $("#repeatexp-list"));
+
+  if (!selected.length) {
+    $("#repeatexp-err").textContent = "Select at least one expense to record.";
+    $("#repeatexp-err").hidden = false;
+    return;
+  }
+
+  const me = currentUser();
+  const todayPeriod = monthKey(new Date());
+  const defaultSpentAt = targetPeriod === todayPeriod
+    ? new Date().toISOString()
+    : new Date(`${targetPeriod}-01T12:00:00`).toISOString();
+
+  let added = 0;
+  for (const cb of selected) {
+    const src = byId.get(cb.dataset.id);
+    if (!src) continue;
+    const amtInput = $(`#rep-amt-${src.id}`);
+    const amount = parseFloat(amtInput ? amtInput.value : src.amount);
+    if (!(amount > 0)) {
+      $("#repeatexp-err").textContent = `Enter a valid positive amount for "${src.title}".`;
+      $("#repeatexp-err").hidden = false;
+      return;
+    }
+    const created = recordExpense({
+      category: src.category,
+      title: src.title,
+      staffId: src.staffId || "",
+      siteId: src.siteId || "",
+      period: targetPeriod,
+      spentAt: defaultSpentAt,
+      amount,
+      method: src.method || "cash",
+      reference: "",
+      recurring: true,
+      notes: src.notes || "",
+      byUserId: me ? me.id : Backend.uid,
+    });
+    if (created) added++;
+  }
+
+  $("#modal-repeatexp").hidden = true;
+  if (ui.expFilters) {
+    ui.expFilters.period = targetPeriod;
+    if ($("#exp-f-period")) $("#exp-f-period").value = targetPeriod;
+  }
+  renderAll();
+  toast(`Carried forward ${added} recurring expense${added === 1 ? "" : "s"} into ${fmtMonth(targetPeriod)}`);
+}
+
+function exportExpensesCSV() {
+  const site = currentSiteId();
+  const f = ui.expFilters || { period: "" };
+  const rows = filteredExpenses();
+  downloadCSV(`nexus-pos-expenses-${f.period || "all"}.csv`, [
+    ["NEXUS//POS operational expenses ledger"],
+    ["Site scope", site ? siteName(site) : "ALL SITES"],
+    ["Period", f.period ? fmtMonth(f.period) : "ALL MONTHS"],
+    ["Generated", new Date().toISOString()],
+    [],
+    ["Date", "Month", "Category", "Description / Payee", "Staff", "Site", "Amount", "Method", "Reference", "Recurring", "Notes", "Recorded by", "Voided at", "Void reason"],
+    ...rows.map((e) => [
+      e.spentAt,
+      e.period,
+      (EXPENSE_CATEGORIES[e.category] && EXPENSE_CATEGORIES[e.category].label) || e.category,
+      e.title,
+      e.staffName || "",
+      e.siteId ? siteName(e.siteId) : "GENERAL (ALL SITES)",
+      e.amount,
+      PAY_METHODS[e.method] || e.method,
+      e.reference || "",
+      e.recurring ? "YES" : "NO",
+      e.notes || "",
+      e.recordedByName || "",
+      e.voidedAt || "",
+      e.voidReason || "",
+    ]),
+  ]);
+  toast("Exported the expenses ledger");
 }
 
 /* ------------------------------------------------------------

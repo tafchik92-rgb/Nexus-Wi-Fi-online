@@ -209,6 +209,7 @@
           <button class="subtab" data-sub="credit">CREDIT</button>
           <button class="subtab" data-sub="reports">REPORTS</button>
           <button class="subtab" data-sub="cash">CASH-OUTS</button>
+          <button class="subtab" data-sub="expenses">EXPENSES</button>
           <button class="subtab" data-sub="cloud">CLOUD</button>
         </nav>
 
@@ -486,11 +487,23 @@
                 <button class="btn btn-ghost btn-xs" id="btn-rep-export">⇩ EXPORT CSV</button>
               </div>
             </header>
-            <div id="rep-tiles" class="tiles"></div>
+            <div id="rep-tiles" class="tiles tiles-3"></div>
             <div class="table-wrap">
               <table class="grid-table">
                 <thead><tr><th>AGENT</th><th class="num">SALES</th><th class="num">CASH SALES</th><th class="num">DEBT COLLECTED</th><th class="num">TOTAL CASH</th><th class="num">CREDIT ISSUED</th><th class="num">UNPAID TODAY</th><th>PERIOD</th></tr></thead>
                 <tbody id="rep-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="panel">
+            <header class="panel-head">
+              <h2>OPERATING EXPENSES &amp; NET PROFIT</h2>
+              <span class="panel-note" id="rep-exp-badge"></span>
+            </header>
+            <div class="table-wrap">
+              <table class="grid-table">
+                <thead><tr><th>EXPENSE CATEGORY</th><th class="num">ENTRIES</th><th class="num">AMOUNT</th></tr></thead>
+                <tbody id="rep-exp-tbody"></tbody>
               </table>
             </div>
           </section>
@@ -540,6 +553,116 @@
               </table>
             </div>
           </section>
+        </div>
+
+        <!-- Expenses: operational costs (agent salaries, data plans, licenses, hardware, other) -->
+        <div id="sub-expenses" class="subview">
+          <div id="exp-tiles" class="tiles tiles-4"></div>
+          <div class="cols cols-form">
+            <section class="panel">
+              <header class="panel-head"><h2>RECORD EXPENSE</h2></header>
+              <form id="expense-form" class="stack" autocomplete="off">
+                <label class="lbl" for="exp-cat">CATEGORY</label>
+                <select class="field" id="exp-cat" required>
+                  <option value="salaries">AGENT SALARIES</option>
+                  <option value="data_plan">MONTHLY DATA PLAN SUBSCRIPTION</option>
+                  <option value="licenses">LICENSES</option>
+                  <option value="hardware">HARDWARE PURCHASES</option>
+                  <option value="other">OTHER EXPENSES</option>
+                </select>
+                <div id="exp-staff-wrap">
+                  <label class="lbl" for="exp-staff">STAFF / AGENT <span class="dim">— optional</span></label>
+                  <select class="field" id="exp-staff"></select>
+                </div>
+                <label class="lbl" for="exp-title">DESCRIPTION / PAYEE</label>
+                <input class="field" id="exp-title" maxlength="120" placeholder="e.g. Monthly Salary — Kira Vance" required />
+                <label class="lbl" for="exp-site">SITE ALLOCATION</label>
+                <select class="field" id="exp-site"></select>
+                <div class="exp-form-row">
+                  <div class="stack">
+                    <label class="lbl" for="exp-period">ACCOUNTING MONTH</label>
+                    <input type="month" class="field mono" id="exp-period" required />
+                  </div>
+                  <div class="stack">
+                    <label class="lbl" for="exp-date">EXPENSE DATE</label>
+                    <input type="date" class="field mono" id="exp-date" required />
+                  </div>
+                </div>
+                <div class="exp-form-row">
+                  <div class="stack">
+                    <label class="lbl" for="exp-amount">AMOUNT ($)</label>
+                    <input type="number" class="field mono" id="exp-amount" min="0.01" step="0.01" placeholder="0.00" required />
+                  </div>
+                  <div class="stack">
+                    <label class="lbl" for="exp-method">PAYMENT METHOD</label>
+                    <select class="field" id="exp-method">
+                      <option value="cash">CASH</option>
+                      <option value="mobile">MOBILE MONEY</option>
+                      <option value="bank">BANK TRANSFER</option>
+                    </select>
+                  </div>
+                </div>
+                <label class="lbl" for="exp-ref">REFERENCE / RECEIPT NO. <span class="dim">— optional</span></label>
+                <input class="field mono" id="exp-ref" maxlength="80" placeholder="Invoice #, tx ref, slip…" />
+                <label class="lbl" for="exp-notes">NOTES <span class="dim">— optional</span></label>
+                <input class="field" id="exp-notes" maxlength="240" placeholder="Vendor, plan tier, serial…" />
+                <label class="check"><input type="checkbox" id="exp-recurring" checked /> Recurring monthly expense (for Repeat Monthly)</label>
+                <button class="btn btn-primary" type="submit">＋ RECORD EXPENSE</button>
+                <p class="hint">Entries are append-only for audit accuracy. Mistakes can be voided with a reason rather than edited or deleted.</p>
+              </form>
+            </section>
+
+            <section class="panel">
+              <header class="panel-head">
+                <h2>EXPENSE LEDGER</h2>
+                <div class="panel-actions">
+                  <span class="panel-note" id="exp-count-badge"></span>
+                  <button type="button" class="btn btn-ghost btn-xs" id="btn-exp-repeat">↻ REPEAT MONTHLY</button>
+                  <button type="button" class="btn btn-ghost btn-xs" id="btn-exp-export">⇩ EXPORT CSV</button>
+                </div>
+              </header>
+              <div class="filters" id="exp-filters">
+                <input type="search" id="exp-q" class="field" placeholder="Search description, staff, vendor, or ref…" aria-label="Search expenses" />
+                <select id="exp-f-cat" class="field" aria-label="Filter expenses by category">
+                  <option value="all">ALL CATEGORIES</option>
+                  <option value="salaries">AGENT SALARIES</option>
+                  <option value="data_plan">DATA PLAN</option>
+                  <option value="licenses">LICENSES</option>
+                  <option value="hardware">HARDWARE</option>
+                  <option value="other">OTHER</option>
+                </select>
+                <input type="month" id="exp-f-period" class="field" aria-label="Filter expenses by month" />
+                <select id="exp-f-status" class="field" aria-label="Filter expenses by status">
+                  <option value="active">ACTIVE ONLY</option>
+                  <option value="all">ALL (INCL. VOIDED)</option>
+                  <option value="voided">VOIDED ONLY</option>
+                </select>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-exp-reset" hidden>↺ ALL MONTHS</button>
+              </div>
+              <div id="exp-cat-summary" class="exp-cat-strip"></div>
+              <div class="table-wrap table-tall">
+                <table class="grid-table" id="exp-table">
+                  <thead>
+                    <tr>
+                      <th>DATE / MONTH</th>
+                      <th>CATEGORY</th>
+                      <th>DESCRIPTION / PAYEE</th>
+                      <th>SITE</th>
+                      <th class="num">AMOUNT</th>
+                      <th>METHOD / REF</th>
+                      <th>RECORDED BY</th>
+                      <th>ACTIONS</th>
+                    </tr>
+                  </thead>
+                  <tbody id="exp-tbody"></tbody>
+                </table>
+                <div id="exp-empty" class="empty" hidden>
+                  <p class="empty-title">NO EXPENSES RECORDED</p>
+                  <p class="empty-sub">Log salaries, data plan subscriptions, licenses, hardware, or other costs on the left.</p>
+                </div>
+              </div>
+            </section>
+          </div>
         </div>
 
         <!-- Cloud backend -->
@@ -935,6 +1058,48 @@
       <div class="modal-actions">
         <button class="btn btn-ghost" id="voidcash-cancel">CANCEL</button>
         <button class="btn btn-danger" id="voidcash-confirm">▸ VOID IT</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Voiding a mistaken expense entry. Administrators only, reason required. -->
+  <div class="modal" id="modal-voidexp" hidden>
+    <div class="modal-box panel modal-narrow" role="dialog" aria-modal="true" aria-labelledby="voidexp-title">
+      <header class="panel-head modal-head-warn"><h2 id="voidexp-title">⚠ VOID EXPENSE</h2></header>
+      <p class="modal-sub" id="voidexp-what">—</p>
+      <div class="stack">
+        <label class="lbl" for="voidexp-reason">WHY <span class="dim">— goes on the record</span></label>
+        <input class="field" id="voidexp-reason" maxlength="200" placeholder="Duplicate entry, wrong amount, cancelled bill…" />
+        <p class="login-err" id="voidexp-err" hidden></p>
+      </div>
+      <p class="hint">The entry stays visible in the ledger, struck through with your name and reason, and is excluded from expense totals and Net Profit.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="voidexp-cancel">CANCEL</button>
+        <button type="button" class="btn btn-danger" id="voidexp-confirm">▸ VOID EXPENSE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Repeat monthly recurring expenses helper -->
+  <div class="modal" id="modal-repeatexp" hidden>
+    <div class="modal-box modal-wide panel" role="dialog" aria-modal="true" aria-labelledby="repeatexp-title">
+      <header class="panel-head">
+        <h2 id="repeatexp-title">↻ REPEAT MONTHLY EXPENSES</h2>
+        <div class="panel-actions">
+          <input type="month" id="repeatexp-period" class="field" aria-label="Target month" />
+        </div>
+      </header>
+      <p class="modal-sub" id="repeatexp-sub">CARRY FORWARD RECURRING SALARIES, DATA PLANS &amp; LICENSES</p>
+      <div id="repeatexp-list" class="repeat-exp-list"></div>
+      <div id="repeatexp-empty" class="empty" hidden>
+        <p class="empty-title">NO RECURRING ITEMS TO CARRY FORWARD</p>
+        <p class="empty-sub">Either the previous month had no recurring expenses, or all recurring items are already logged for the target month.</p>
+      </div>
+      <p class="login-err" id="repeatexp-err" hidden></p>
+      <p class="hint">Review or adjust any amounts before confirming. Items already recorded for the target month are automatically skipped.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="repeatexp-cancel">CANCEL</button>
+        <button type="button" class="btn btn-primary" id="repeatexp-confirm">＋ LOG SELECTED EXPENSES</button>
       </div>
     </div>
   </div>

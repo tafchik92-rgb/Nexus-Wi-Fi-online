@@ -453,6 +453,48 @@ await check("agents read hand-overs at their own site, not elsewhere", async () 
   await assertSucceeds(getDocs(collection(admin, "cashouts")));
 });
 
+/* ---------------- operational expenses ----------------
+   Admin-only, append-only ledger covering salaries, data plans,
+   licenses, hardware, and other operational costs. */
+const expense = (over = {}) => Object.assign({
+  category: "data_plan", title: "Starlink Business Plan",
+  staffId: "", staffName: "", siteId: SITE_A,
+  period: "2026-08", spentAt: "2026-08-01T00:00:00Z",
+  amount: 150, method: "bank", reference: "INV-2026-08",
+  recurring: true, notes: "",
+  recordedBy: "admin1", recordedByName: "Boss",
+  createdAt: "2026-08-01T10:00:00Z",
+}, over);
+
+await check("only active admins can create and read expenses", async () => {
+  await assertSucceeds(setDoc(doc(admin, "expenses", "exp1"), expense()));
+  await assertSucceeds(getDocs(collection(admin, "expenses")));
+  await assertFails(setDoc(doc(agentA, "expenses", "expAgent"), expense({ recordedBy: "agentA" })));
+  await assertFails(getDoc(doc(agentA, "expenses", "exp1")));
+  await assertFails(getDocs(collection(agentA, "expenses")));
+  await assertFails(setDoc(doc(adminS, "expenses", "expSusp"), expense({ recordedBy: "adminS" })));
+});
+await check("expenses enforce valid categories, positive amounts, and period format", async () => {
+  await assertFails(setDoc(doc(admin, "expenses", "expBadCat"), expense({ category: "snacks" })));
+  await assertFails(setDoc(doc(admin, "expenses", "expBadAmt"), expense({ amount: 0 })));
+  await assertFails(setDoc(doc(admin, "expenses", "expBadAmt2"), expense({ amount: -25 })));
+  await assertFails(setDoc(doc(admin, "expenses", "expBadPeriod"), expense({ period: "2026-8" })));
+  await assertFails(setDoc(doc(admin, "expenses", "expPreVoid"), expense({
+    voidedAt: "2026-08-02T00:00:00Z", voidedBy: "admin1", voidedByName: "Boss", voidReason: "pre-voided" })));
+});
+await check("expenses cannot be edited or deleted, only voided once with a reason", async () => {
+  await assertFails(updateDoc(doc(admin, "expenses", "exp1"), { amount: 999 }));
+  await assertFails(deleteDoc(doc(admin, "expenses", "exp1")));
+  await assertFails(updateDoc(doc(agentA, "expenses", "exp1"), {
+    voidedAt: "2026-08-02T00:00:00Z", voidedBy: "agentA", voidedByName: "A", voidReason: "nope" }));
+  await assertFails(updateDoc(doc(admin, "expenses", "exp1"), {
+    voidedAt: "2026-08-02T00:00:00Z", voidedBy: "admin1", voidedByName: "Boss", voidReason: "" }));
+  await assertSucceeds(updateDoc(doc(admin, "expenses", "exp1"), {
+    voidedAt: "2026-08-02T00:00:00Z", voidedBy: "admin1", voidedByName: "Boss", voidReason: "duplicate invoice" }));
+  await assertFails(updateDoc(doc(admin, "expenses", "exp1"), {
+    voidedAt: "2026-08-03T00:00:00Z", voidedBy: "admin1", voidedByName: "Boss", voidReason: "void again" }));
+});
+
 /* ---------------- unknown collections ---------------- */
 await check("undeclared collections are denied by default", async () => {
   await assertFails(setDoc(doc(admin, "anythingElse", "x"), { a: 1 }));

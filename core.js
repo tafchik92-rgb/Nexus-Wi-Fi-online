@@ -28,6 +28,15 @@ const PAY_METHODS = {
   bank:   "BANK TRANSFER",
 };
 
+const EXPENSE_CATEGORIES = {
+  salaries:  { label: "AGENT SALARIES",    short: "SALARIES",  chip: "chip-v5",     recurringDefault: true },
+  data_plan: { label: "MONTHLY DATA PLAN", short: "DATA PLAN", chip: "chip-v10",    recurringDefault: true },
+  licenses:  { label: "LICENSES",          short: "LICENSES",  chip: "chip-rec",    recurringDefault: true },
+  hardware:  { label: "HARDWARE",          short: "HARDWARE",  chip: "chip-credit", recurringDefault: false },
+  other:     { label: "OTHER EXPENSES",    short: "OTHER",     chip: "chip-off",    recurringDefault: false },
+};
+const EXPENSE_CATEGORY_ORDER = ["salaries", "data_plan", "licenses", "hardware", "other"];
+
 /* ------------------------------------------------------------
    Tiny helpers
    ------------------------------------------------------------ */
@@ -93,7 +102,7 @@ const storage = (() => {
 const emptyDb = () => ({
   v: 2,
   sites: [], users: [], vouchers: [], accounts: [], sales: [], payments: [], closings: [],
-  reversals: [], cashouts: [],
+  reversals: [], cashouts: [], expenses: [],
 });
 
 // `db` is a read-through mirror of Firestore, kept live by Backend.startSync.
@@ -127,7 +136,7 @@ function save() {
 
 function normalizeDb(d) {
   const out = Object.assign(emptyDb(), d);
-  for (const key of ["sites", "users", "vouchers", "accounts", "sales", "payments", "closings", "reversals"]) {
+  for (const key of ["sites", "users", "vouchers", "accounts", "sales", "payments", "closings", "reversals", "cashouts", "expenses"]) {
     if (!Array.isArray(out[key])) out[key] = [];
   }
   return out;
@@ -1053,6 +1062,137 @@ function recordCashout({ forUserId, siteId, period, amount, method, reference, b
   return cashout;
 }
 
+/* --- operational expenses ------------------------------------
+   Admin-only, append-only expense ledger covering agent salaries,
+   monthly data plan subscriptions, licenses, hardware purchases,
+   and other operational expenses. Mistakes are voided with a reason
+   rather than edited or deleted, and recurring items can be carried
+   forward month-to-month via Repeat Monthly. */
+const liveExpenses = () => (db.expenses || []).filter((e) => !e.voidedAt);
+
+function prevMonthKey(period) {
+  const [y, m] = String(period || monthKey(new Date())).split("-").map(Number);
+  if (!y || !m) return monthKey(new Date());
+  const d = new Date(y, m - 2, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function expenseDedupeKey(e) {
+  return [
+    e.category || "",
+    e.siteId || "",
+    e.staffId || "",
+    String(e.title || "").trim().toLowerCase(),
+  ].join("|");
+}
+
+function expensesInScope(siteId, period = "", category = "all", includeVoided = false) {
+  return (db.expenses || []).filter((e) =>
+    (includeVoided || !e.voidedAt)
+    && (!siteId || (e.siteId || "") === siteId)
+    && (!period || e.period === period)
+    && (!category || category === "all" || e.category === category));
+}
+
+function buildExpenseSummary(period, siteId = "") {
+  const items = expensesInScope(siteId, period, "all", false);
+  const byCategory = {};
+  for (const cat of EXPENSE_CATEGORY_ORDER) {
+    const rows = items.filter((e) => e.category === cat);
+    byCategory[cat] = {
+      count: rows.length,
+      total: Math.round(rows.reduce((sum, e) => sum + (Number(e.amount) || 0), 0) * 100) / 100,
+    };
+  }
+  const total = Math.round(items.reduce((sum, e) => sum + (Number(e.amount) || 0), 0) * 100) / 100;
+  return {
+    period: period || "",
+    siteId: siteId || "",
+    total,
+    count: items.length,
+    byCategory,
+    items,
+  };
+}
+
+function recurringExpenseCandidates(targetPeriod, siteId = "") {
+  const prev = prevMonthKey(targetPeriod);
+  const already = new Set(
+    expensesInScope(siteId, targetPeriod, "all", false).map(expenseDedupeKey)
+  );
+  const prevRows = expensesInScope(siteId, prev, "all", false)
+    .filter((e) => e.recurring === true)
+    .slice()
+    .sort((a, b) => String(b.spentAt || b.createdAt || "").localeCompare(String(a.spentAt || a.createdAt || "")));
+
+  const seen = new Set();
+  const candidates = [];
+  for (const row of prevRows) {
+    const k = expenseDedupeKey(row);
+    if (already.has(k) || seen.has(k)) continue;
+    seen.add(k);
+    candidates.push(row);
+  }
+  return candidates.sort((a, b) =>
+    EXPENSE_CATEGORY_ORDER.indexOf(a.category) - EXPENSE_CATEGORY_ORDER.indexOf(b.category)
+    || String(a.title || "").localeCompare(String(b.title || "")));
+}
+
+function recordExpense({ category, title, staffId, siteId, period, spentAt, amount, method, reference, recurring, notes, byUserId }) {
+  const cat = EXPENSE_CATEGORIES[category] ? category : "other";
+  const cleanTitle = String(title || "").trim().slice(0, 120);
+  const value = Math.round(Number(amount) * 100) / 100;
+  if (!cleanTitle || !(value > 0)) return null;
+
+  const cleanPeriod = /^\d{4}-\d{2}$/.test(String(period || ""))
+    ? String(period)
+    : monthKey(spentAt ? new Date(spentAt) : new Date());
+  const staff = cat === "salaries" && staffId ? userById(staffId) : null;
+  const by = userById(byUserId);
+  const now = new Date().toISOString();
+  const cleanMethod = PAY_METHODS[method] ? method : "cash";
+
+  const expense = {
+    id: newId(),
+    category: cat,
+    title: cleanTitle,
+    staffId: staff ? staff.id : "",
+    staffName: staff ? String(staff.name || "").slice(0, 80) : "",
+    siteId: String(siteId || "").slice(0, 64),
+    period: cleanPeriod,
+    spentAt: spentAt || now,
+    amount: value,
+    method: cleanMethod,
+    reference: String(reference || "").trim().slice(0, 80),
+    recurring: Boolean(recurring),
+    notes: String(notes || "").trim().slice(0, 240),
+    recordedBy: byUserId,
+    recordedByName: by ? String(by.name || "Admin").slice(0, 80) : "Admin",
+    createdAt: now,
+  };
+
+  db.expenses.push(expense);
+  touch("expenses", expense);
+  save();
+  return expense;
+}
+
+function voidExpense(expenseId, reason, byUserId) {
+  const exp = (db.expenses || []).find((x) => x.id === expenseId);
+  const cleanReason = String(reason || "").trim().slice(0, 200);
+  if (!exp || exp.voidedAt || !cleanReason) return null;
+  const by = userById(byUserId);
+  Object.assign(exp, {
+    voidedAt: new Date().toISOString(),
+    voidedBy: byUserId,
+    voidedByName: by ? String(by.name || "Admin").slice(0, 80) : "Admin",
+    voidReason: cleanReason,
+  });
+  touch("expenses", exp);
+  save();
+  return exp;
+}
+
 // The month-end picture for one operator (or all, when userId is null).
 function buildReport(userId, period, siteId) {
   const sales = db.sales.filter((s) =>
@@ -1140,6 +1280,10 @@ const roleChip = (role) => role === "admin"
 const statusChip = (status) => status === "active"
   ? `<span class="chip chip-ok"><i></i>ACTIVE</span>`
   : `<span class="chip chip-off"><i></i>INACTIVE</span>`;
+const expenseCategoryChip = (cat) => {
+  const c = EXPENSE_CATEGORIES[cat] || { short: String(cat || "OTHER").toUpperCase(), chip: "chip-off" };
+  return `<span class="chip ${c.chip}"><i></i>${esc(c.short)}</span>`;
+};
 
 /* ------------------------------------------------------------
    CSV

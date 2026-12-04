@@ -25,6 +25,8 @@ const ui = {
   // agent's own cash-out modal can serve both without a second copy of it.
   cashoutFor: null,
   voidCashout: null,
+  expFilters: { q: "", cat: "all", period: "", status: "active" },
+  voidExpenseId: null,
 };
 
 /* ------------------------------------------------------------
@@ -403,7 +405,7 @@ function setTab(tab, sub) {
 function routeFromHash() {
   const [tab, sub] = location.hash.replace("#", "").split("/");
   setTab(tab || (isAdmin() ? "admin" : "terminal"),
-    ["dash", "team", "vouchers", "sites", "credit", "reports", "cloud"].includes(sub) ? sub : undefined);
+    ["dash", "team", "vouchers", "sites", "credit", "reports", "cash", "expenses", "cloud"].includes(sub) ? sub : undefined);
 }
 
 /* ------------------------------------------------------------
@@ -427,6 +429,7 @@ function renderAll() {
     renderClientsTab();
     renderAdminReports();
     renderCashLedger();
+    renderExpenses();
     renderCloud();
     renderTerminal();
   } else {
@@ -827,6 +830,64 @@ function wire() {
   $("#btn-cash-export").addEventListener("click", exportCashLedgerCSV);
   $("#btn-cash-receive").addEventListener("click", openAdminCashout);
 
+  // operational expenses (admin-only)
+  if ($("#expense-form")) {
+    $("#exp-cat").addEventListener("change", syncExpenseFormCategory);
+    $("#exp-staff").addEventListener("change", (e) => {
+      const staff = userById(e.target.value);
+      const titleEl = $("#exp-title");
+      if (staff && titleEl && (!titleEl.value.trim() || titleEl.dataset.autofilled === "1")) {
+        titleEl.value = `Salary — ${staff.name}`;
+        titleEl.dataset.autofilled = "1";
+      }
+    });
+    $("#exp-title").addEventListener("input", () => {
+      delete $("#exp-title").dataset.autofilled;
+    });
+    $("#exp-period").addEventListener("change", (e) => {
+      const p = e.target.value;
+      const dateEl = $("#exp-date");
+      if (p && dateEl && !dateEl.value.startsWith(p)) {
+        dateEl.value = p === monthKey(new Date()) ? dayKey(new Date()) : `${p}-01`;
+      }
+    });
+    $("#expense-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitExpense(e.target);
+    });
+    $("#exp-q").addEventListener("input", (e) => {
+      ui.expFilters.q = e.target.value;
+      renderExpenses();
+    });
+    $("#exp-f-cat").addEventListener("change", (e) => {
+      ui.expFilters.cat = e.target.value;
+      renderExpenses();
+    });
+    $("#exp-f-period").addEventListener("change", (e) => {
+      ui.expFilters.period = e.target.value;
+      renderExpenses();
+    });
+    $("#exp-f-status").addEventListener("change", (e) => {
+      ui.expFilters.status = e.target.value;
+      renderExpenses();
+    });
+    $("#btn-exp-reset").addEventListener("click", () => {
+      ui.expFilters = { q: "", cat: "all", period: "", status: "active" };
+      $("#exp-q").value = "";
+      $("#exp-f-cat").value = "all";
+      $("#exp-f-period").value = "";
+      $("#exp-f-status").value = "active";
+      renderExpenses();
+    });
+    $("#btn-exp-repeat").addEventListener("click", openRepeatExpensesModal);
+    $("#btn-exp-export").addEventListener("click", exportExpensesCSV);
+    $("#voidexp-cancel").addEventListener("click", () => { $("#modal-voidexp").hidden = true; });
+    $("#voidexp-confirm").addEventListener("click", submitVoidExpense);
+    $("#repeatexp-period").addEventListener("change", renderRepeatExpenseCandidates);
+    $("#repeatexp-cancel").addEventListener("click", () => { $("#modal-repeatexp").hidden = true; });
+    $("#repeatexp-confirm").addEventListener("click", submitRepeatExpenses);
+  }
+
   // terminal
   $("#pkg-cards").addEventListener("click", (e) => {
     const card = e.target.closest(".pkg");
@@ -963,6 +1024,7 @@ function wire() {
     if (action === "settle") return openSettle(id);
     if (action === "reverse-sale") return openReversal(id);
     if (action === "void-cashout") return openVoidCashout(id);
+    if (action === "void-expense") return openVoidExpense(id);
     if (action === "view-account") return openClientLedger(id);
     if (action === "merge-account") return openMergeModal(id);
     if (action === "unmerge-account") return submitUnmergeAccount(id);
@@ -1333,8 +1395,13 @@ async function connectAndRestore() {
     setInterval(tickClock, 1000);
 
     const period = monthKey(new Date());
+    const today = dayKey(new Date());
     $("#rep-period").value = period;
     $("#me-period").value = period;
+    if ($("#exp-period")) $("#exp-period").value = period;
+    if ($("#exp-date")) $("#exp-date").value = today;
+    if ($("#exp-f-period")) $("#exp-f-period").value = period;
+    ui.expFilters.period = period;
 
     await connectAndRestore();
   } catch (e) {

@@ -30,6 +30,7 @@ const COLLECTIONS = {
   closings: "closings",
   reversals: "reversals",
   cashouts: "cashouts",
+  expenses: "expenses",
 };
 
 /* ------------------------------------------------------------

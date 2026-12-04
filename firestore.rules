@@ -234,6 +234,60 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ---------- operational expenses: admin-only, append-only ----------
+    // Tracks agent salaries, monthly data plans, licenses, hardware purchases,
+    // and other operational costs. Only administrators may read or create them.
+    // Mistakes are voided once with a mandatory reason, never edited or deleted.
+    function isValidExpenseCreate(expenseId) {
+      let d = request.resource.data;
+      return expenseId is string && expenseId.size() > 0 && expenseId.size() <= 64
+        && d.keys().hasAll([
+          'category', 'title', 'siteId', 'period', 'spentAt',
+          'amount', 'method', 'recurring', 'recordedBy', 'recordedByName', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'category', 'title', 'staffId', 'staffName', 'siteId', 'period', 'spentAt',
+          'amount', 'method', 'reference', 'recurring', 'notes',
+          'recordedBy', 'recordedByName', 'createdAt'
+        ])
+        && d.category in ['salaries', 'data_plan', 'licenses', 'hardware', 'other']
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 120
+        && (!('staffId' in d) || (d.staffId is string && d.staffId.size() <= 64))
+        && (!('staffName' in d) || (d.staffName is string && d.staffName.size() <= 80))
+        && d.siteId is string && d.siteId.size() <= 64
+        && d.period is string && d.period.matches('^[0-9]{4}-[0-9]{2}$')
+        && d.spentAt is string && d.spentAt.size() >= 10 && d.spentAt.size() <= 40
+        && d.amount is number && d.amount > 0 && d.amount <= 10000000
+        && d.method in ['cash', 'mobile', 'bank']
+        && (!('reference' in d) || (d.reference is string && d.reference.size() <= 80))
+        && d.recurring is bool
+        && (!('notes' in d) || (d.notes is string && d.notes.size() <= 240))
+        && d.recordedBy == uid()
+        && d.recordedByName is string && d.recordedByName.size() > 0 && d.recordedByName.size() <= 80
+        && d.createdAt is string && d.createdAt.size() >= 10 && d.createdAt.size() <= 40
+        && !('voidedAt' in d);
+    }
+
+    match /expenses/{expenseId} {
+      allow read:   if isAdmin();
+      allow create: if activeAdmin() && isValidExpenseCreate(expenseId);
+      allow update: if activeAdmin()
+                    && !('voidedAt' in resource.data)
+                    && request.resource.data.diff(resource.data).affectedKeys()
+                       .hasOnly(['voidedAt', 'voidedBy', 'voidedByName', 'voidReason'])
+                    && request.resource.data.voidedAt is string
+                    && request.resource.data.voidedAt.size() >= 10
+                    && request.resource.data.voidedAt.size() <= 40
+                    && request.resource.data.voidedBy == uid()
+                    && request.resource.data.voidedByName is string
+                    && request.resource.data.voidedByName.size() > 0
+                    && request.resource.data.voidedByName.size() <= 80
+                    && request.resource.data.voidReason is string
+                    && request.resource.data.voidReason.size() > 0
+                    && request.resource.data.voidReason.size() <= 200;
+      allow delete: if false;
+    }
+
     // Anything not matched above is denied.
     match /{document=**} {
       allow read, write: if false;
