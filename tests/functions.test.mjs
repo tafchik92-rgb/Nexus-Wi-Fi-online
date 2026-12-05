@@ -7,6 +7,7 @@
 
    Usage:  node tests/run-functions-tests.mjs
    ============================================================ */
+import crypto from "node:crypto";
 import { initializeApp } from "firebase/app";
 import { getAuth, signInWithCustomToken, signOut, connectAuthEmulator } from "firebase/auth";
 import { getFunctions, httpsCallable, connectFunctionsEmulator } from "firebase/functions";
@@ -56,25 +57,105 @@ const clearLock = (staffId) => fetch(
     body: JSON.stringify({ fields: { failedAttempts: { integerValue: "0" }, lockedUntil: { nullValue: null } } }) });
 const wipe = () => fetch(`http://127.0.0.1:8080/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: "DELETE" });
 
+const seedSetupCode = async (plainCode, { expiresIso = null } = {}) => {
+  const normalized = String(plainCode).trim().toUpperCase().replace(/[\s-]+/g, "");
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(normalized, salt, 64, { N: 16384, r: 8, p: 1 }).toString("hex");
+  const fields = {
+    hash: { stringValue: hash },
+    salt: { stringValue: salt },
+    algo: { stringValue: "scrypt" },
+    failedAttempts: { integerValue: "0" },
+    lockedUntil: { nullValue: null },
+    usedAt: { nullValue: null },
+  };
+  if (expiresIso) fields.expiresAt = { timestampValue: expiresIso };
+  const r = await fetch(`${REST}/setupAuth/bootstrap`, {
+    method: "PATCH",
+    headers: OWNER,
+    body: JSON.stringify({ fields }),
+  });
+  if (!r.ok) throw new Error(`seedSetupCode failed: HTTP ${r.status}`);
+};
+
+const TEST_AUTH_CODE = "NXS-HQ7K-4P9M-2Q8R";
+
 await wipe();
 
 let adminStaffId, siteId, agentStaffId;
 
-/* ---------------- bootstrap ---------------- */
-await check("bootstrap creates the founding admin and first site", async () => {
-  const res = await call("bootstrap", { name: "Ada", code: "ADM-01", pin: "1234", siteName: "Camp" });
+/* ---------------- shopStatus & authorised bootstrap ---------------- */
+await check("shopStatus reports uninitialised and locked when no code is issued", async () => {
+  const st = await call("shopStatus");
+  if (st.initialized !== false || st.setupAuthorized !== false) {
+    throw new Error(`unexpected status: ${JSON.stringify(st)}`);
+  }
+});
+await check("bootstrap fails closed when no organisation code has been issued", async () => {
+  await mustThrow(
+    () => call("bootstrap", { name: "Stranger", code: "ADM-01", pin: "1234", siteName: "Camp", authCode: TEST_AUTH_CODE }),
+    "Shop setup is locked");
+});
+await check("bootstrap requires an organisation authorisation code", async () => {
+  await seedSetupCode(TEST_AUTH_CODE);
+  const st = await call("shopStatus");
+  if (st.initialized !== false || st.setupAuthorized !== true) {
+    throw new Error(`expected setupAuthorized true, got ${JSON.stringify(st)}`);
+  }
+  await mustThrow(
+    () => call("bootstrap", { name: "Ada", code: "ADM-01", pin: "1234", siteName: "Camp" }),
+    "authorisation code is required");
+});
+await check("bootstrap rejects an expired authorisation code", async () => {
+  await seedSetupCode(TEST_AUTH_CODE, { expiresIso: "2020-01-01T00:00:00.000Z" });
+  await mustThrow(
+    () => call("bootstrap", { name: "Ada", code: "ADM-01", pin: "1234", siteName: "Camp", authCode: TEST_AUTH_CODE }),
+    "expired");
+});
+await check("bootstrap rejects wrong codes and locks out after repeated failures", async () => {
+  await seedSetupCode(TEST_AUTH_CODE);
+  for (let i = 0; i < 5; i++) {
+    await mustThrow(
+      () => call("bootstrap", { name: "Stranger", code: "ADM-01", pin: "1234", siteName: "Camp", authCode: "NXS-WRONG-CODE" }),
+      "Invalid organisation authorisation code");
+  }
+  await mustThrow(
+    () => call("bootstrap", { name: "Ada", code: "ADM-01", pin: "1234", siteName: "Camp", authCode: TEST_AUTH_CODE }),
+    "Too many invalid authorisation attempts");
+  await seedSetupCode(TEST_AUTH_CODE);
+});
+await check("bootstrap creates the founding admin and first site with a valid code", async () => {
+  // Verify case/dash-insensitive formatting succeeds
+  const res = await call("bootstrap", {
+    name: "Ada", code: "ADM-01", pin: "1234", siteName: "Camp",
+    authCode: TEST_AUTH_CODE.toLowerCase().replace(/-/g, " "),
+  });
   if (!res.ok || !res.staffId) throw new Error("no staffId returned");
   adminStaffId = res.staffId;
   siteId = res.siteId;
+  const st = await call("shopStatus");
+  if (st.initialized !== true || st.setupAuthorized !== false) {
+    throw new Error(`expected initialized true after bootstrap, got ${JSON.stringify(st)}`);
+  }
 });
 await check("bootstrap cannot be replayed once staff exist", async () => {
-  await mustThrow(() => call("bootstrap", { name: "Imposter", code: "ADM-99", pin: "9999" }), "already set up");
+  await mustThrow(
+    () => call("bootstrap", { name: "Imposter", code: "ADM-99", pin: "9999", authCode: TEST_AUTH_CODE }),
+    "already set up");
 });
 await check("bootstrap refuses a weak PIN", async () => {
   await wipe();
-  await mustThrow(() => call("bootstrap", { name: "Ada", code: "ADM-01", pin: "12" }), "4–8 digits");
-  const res = await call("bootstrap", { name: "Ada", code: "ADM-01", pin: "1234", siteName: "Camp" });
+  await seedSetupCode(TEST_AUTH_CODE);
+  await mustThrow(
+    () => call("bootstrap", { name: "Ada", code: "ADM-01", pin: "12", authCode: TEST_AUTH_CODE }),
+    "4–8 digits");
+  const res = await call("bootstrap", {
+    name: "Ada", code: "ADM-01", pin: "1234", siteName: "Camp", authCode: TEST_AUTH_CODE,
+  });
   adminStaffId = res.staffId; siteId = res.siteId;
+});
+await check("the client cannot read setupAuth material at all", async () => {
+  await mustThrow(() => getDoc(doc(db, "setupAuth", "bootstrap")));
 });
 
 /* ---------------- PIN handling ---------------- */

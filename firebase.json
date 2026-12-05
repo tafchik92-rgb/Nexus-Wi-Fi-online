@@ -22,6 +22,7 @@
       "firestore.rules",
       "firestore.indexes.json",
       "functions/**",
+      "scripts/**",
       "tests/**",
       "dist/**",
       "**/.*",
@@ -34,6 +35,7 @@
       "tsconfig.json",
       "vite.config.ts",
       "metadata.json",
+      "firebase-blueprint.json",
       "firebase-applet-config.json"
     ],
     "headers": [

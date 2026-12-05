@@ -21,6 +21,7 @@
         "code": { "type": "string", "maxLength": 12 },
         "role": { "type": "string", "enum": ["admin", "agent"] },
         "siteIds": { "type": "array" },
+        "privileges": { "type": "array" },
         "status": { "type": "string", "enum": ["active", "inactive"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -156,6 +157,24 @@
         "category", "title", "siteId", "period", "spentAt",
         "amount", "method", "recurring", "recordedBy", "recordedByName", "createdAt"
       ]
+    },
+    "SetupAuth": {
+      "title": "SetupAuth",
+      "description": "Server-only hashed organisation setup authorisation code, expiry, lockout counters, and single-use consumption audit record.",
+      "type": "object",
+      "properties": {
+        "hash": { "type": "string", "maxLength": 256 },
+        "salt": { "type": "string", "maxLength": 64 },
+        "algo": { "type": "string", "enum": ["scrypt"] },
+        "label": { "type": "string", "maxLength": 120 },
+        "issuedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "usedAt": { "type": "string", "format": "date-time" },
+        "usedByStaffId": { "type": "string", "maxLength": 64 },
+        "usedByCode": { "type": "string", "maxLength": 12 },
+        "failedAttempts": { "type": "number" },
+        "lockedUntil": { "type": "string", "format": "date-time" }
+      }
     }
   },
   "firestore": {
@@ -198,6 +217,10 @@
     "/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/Expense" },
       "description": "Admin-only operational expenses ledger."
+    },
+    "/setupAuth/{docId}": {
+      "schema": { "$ref": "#/entities/SetupAuth" },
+      "description": "Server-only organisation first-run setup authorisation codes and lockout state (denied to all clients)."
     }
   }
 }

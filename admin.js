@@ -291,7 +291,7 @@ function openReversal(saleId) {
   const sale = db.sales.find((s) => s.id === saleId);
   if (!sale) return;
   if (reversalOf(saleId)) return toast("That sale has already been reversed", "err");
-  if (!isAdmin()) return toast("Administrators only", "err");
+  if (!isAdmin() || !hasPrivilege("reverse_sales")) return toast("Your account does not have permission to reverse sales", "err");
 
   ui.reverseSale = saleId;
   const paid = paidMap().get(sale.id) || 0;
@@ -381,60 +381,227 @@ function exportSalesCSV() {
 }
 
 /* ------------------------------------------------------------
-   Team (users)
+   Team (users) — roles, privileges & ADM-01 owner authority
    ------------------------------------------------------------ */
+function renderPrivilegeChecklist(container, role, selectedKeys, locked = false) {
+  if (!container) return;
+  const defs = privilegesForRole(role);
+  const chosen = new Set(Array.isArray(selectedKeys) ? selectedKeys : defaultPrivilegesForRole(role));
+  container.innerHTML = defs.map((p) => {
+    const checked = locked || chosen.has(p.key);
+    return `<label class="priv-item ${locked ? "is-locked" : ""}">
+      <input type="checkbox" value="${p.key}" ${checked ? "checked" : ""} ${locked ? "disabled" : ""} />
+      <span class="priv-copy">
+        <span class="priv-label">${esc(p.label)}</span>
+        <span class="priv-desc">${esc(p.desc)}</span>
+      </span>
+    </label>`;
+  }).join("");
+}
+
+function renderNewUserPrivileges(forceDefaults = false) {
+  const roleSel = $("#u-role");
+  const container = $("#u-privs");
+  if (!roleSel || !container) return;
+
+  // Only ADM-01 (Main Organisation Owner) can create Administrator accounts.
+  const adminOpt = roleSel.querySelector('option[value="admin"]');
+  if (adminOpt) {
+    adminOpt.disabled = !isOwner();
+    adminOpt.textContent = isOwner()
+      ? "ADMINISTRATOR — admin workspace"
+      : "ADMINISTRATOR — ADM-01 owner only";
+    if (!isOwner() && roleSel.value === "admin") roleSel.value = "agent";
+  }
+  const role = roleSel.value;
+  $("#u-sites-wrap").hidden = role === "admin";
+
+  const prevRole = container.dataset.role || "";
+  const existingChecked = (!forceDefaults && prevRole === role)
+    ? $$("#u-privs input:checked").map((c) => c.value)
+    : defaultPrivilegesForRole(role);
+  container.dataset.role = role;
+  renderPrivilegeChecklist(container, role, existingChecked, false);
+}
+
 function renderTeam() {
   $("#team-empty").hidden = db.users.length !== 0;
   $("#team-table").style.display = db.users.length === 0 ? "none" : "";
   $("#team-note").textContent = db.users.length
     ? `${db.users.filter((u) => u.status === "active").length} ACTIVE / ${db.users.length} TOTAL` : "";
 
-  $("#team-tbody").innerHTML = db.users.map((u) => {
+  const sorted = db.users.slice().sort((a, b) => {
+    const oa = isOwnerUser(a) ? 0 : (a.role === "admin" ? 1 : 2);
+    const ob = isOwnerUser(b) ? 0 : (b.role === "admin" ? 1 : 2);
+    if (oa !== ob) return oa - ob;
+    return String(a.code || "").localeCompare(String(b.code || ""));
+  });
+
+  $("#team-tbody").innerHTML = sorted.map((u) => {
     const sales = db.sales.filter((s) => s.agentId === u.id && !isReversed(s));
     const rev = sales.reduce((sum, s) => sum + s.price, 0);
     const sites = (u.role === "admin") ? "ALL SITES"
       : (u.siteIds || []).map(siteName).join(", ") || "—";
     const me = session && u.id === session.userId;
+    const ownerRow = isOwnerUser(u);
+    const effPrivs = effectivePrivileges(u);
+    const privTitle = ownerRow
+      ? "Main Organisation Owner — full non-revocable access"
+      : privilegesForRole(u.role).filter((p) => effPrivs.includes(p.key)).map((p) => p.label).join(", ") || "No extra privileges";
+    const editable = canEditStaff(u);
+    const manageable = canManageStaffSecurity(u);
     return `<tr>
-      <td>${esc(u.name)}${me ? ` <span class="tag-you">YOU</span>` : ""}</td>
+      <td>${esc(u.name)}${ownerRow ? ` <span class="tag-owner">MAIN OWNER</span>` : ""}${me ? ` <span class="tag-you">YOU</span>` : ""}</td>
       <td class="cell-code">${esc(u.code)}</td>
-      <td>${roleChip(u.role)}</td>
+      <td>${roleChip(u.role, u)}</td>
+      <td class="cell-privs" title="${esc(privTitle)}">${esc(privilegeSummary(u))}</td>
       <td class="cell-sites">${esc(sites)}</td>
-      <td>${statusChip(u.status)}${!u.pinHash ? `<span class="cell-sub nopin">NO PIN — RESET TO ENABLE</span>` : ""}</td>
+      <td>${statusChip(u.status)}</td>
       <td class="num">${sales.length}</td>
       <td class="num">${money(rev)}</td>
       <td class="row-acts">
-        <button class="row-act" data-action="reset-pin" data-id="${u.id}">RESET PIN</button>
-        ${me ? "" : `<button class="row-act" data-action="toggle-user" data-id="${u.id}">${u.status === "active" ? "SUSPEND" : "ACTIVATE"}</button>`}
-        ${(!me && sales.length === 0) ? `<button class="row-act danger" data-action="del-user" data-id="${u.id}">DELETE</button>` : ""}
+        ${editable ? `<button class="row-act accent" data-action="edit-user" data-id="${u.id}">EDIT</button>` : ""}
+        ${manageable ? `<button class="row-act" data-action="reset-pin" data-id="${u.id}">RESET PIN</button>` : ""}
+        ${(!me && manageable) ? `<button class="row-act" data-action="toggle-user" data-id="${u.id}">${u.status === "active" ? "SUSPEND" : "ACTIVATE"}</button>` : ""}
+        ${(!me && manageable && sales.length === 0) ? `<button class="row-act danger" data-action="del-user" data-id="${u.id}">DELETE</button>` : ""}
+        ${(!editable && !manageable && ownerRow) ? `<span class="dim mono">PROTECTED</span>` : ""}
       </td>
     </tr>`;
   }).join("");
 
-  // site checkboxes on the new-user form
+  // Preserve checked sites across live re-renders on the add-user form
+  const checkedSites = new Set($$("#u-sites input:checked").map((c) => c.value));
   $("#u-sites").innerHTML = db.sites.map((s) => `
-    <label class="check"><input type="checkbox" value="${s.id}" /> ${esc(s.name)}</label>`).join("")
+    <label class="check"><input type="checkbox" value="${s.id}" ${checkedSites.has(s.id) ? "checked" : ""} /> ${esc(s.name)}</label>`).join("")
     || `<p class="hint">Create a site first — agents must be assigned to one.</p>`;
+
+  renderNewUserPrivileges(false);
 }
 
 async function addUser(form) {
+  if (!hasPrivilege("manage_team")) return toast("Your account does not have permission to add staff", "err");
   const name = $("#u-name").value.trim();
   const code = $("#u-code").value.trim().toUpperCase();
   const role = $("#u-role").value;
   const pin = $("#u-pin").value.trim();
   const siteIds = $$("#u-sites input:checked").map((c) => c.value);
+  const privileges = $$("#u-privs input:checked").map((c) => c.value);
 
   if (!name || !code) return toast("Name and staff code are required", "err");
+  if (code === OWNER_CODE) return toast(`${OWNER_CODE} is reserved for the Main Organisation Owner`, "err");
+  if (role === "admin" && !isOwner()) {
+    return toast(`Only ${OWNER_CODE} (Main Organisation Owner) can create Administrator accounts`, "err");
+  }
   if (!/^\d{4,8}$/.test(pin)) return toast("PIN must be 4–8 digits", "err");
   if (db.users.some((u) => u.code === code)) return toast(`Code ${code} is already assigned`, "err");
   if (role === "agent" && siteIds.length === 0) return toast("Assign the agent to at least one site", "err");
 
   // The server owns credentials: it hashes the PIN and mints the record.
   try {
-    await Backend.call("createStaff", { name, code, role, pin, siteIds });
+    await Backend.call("createStaff", { name, code, role, pin, siteIds, privileges });
   } catch (e) { return toast(cloudError(e), "err"); }
-  form.reset(); renderAll();
+  form.reset();
+  renderNewUserPrivileges(true);
+  renderAll();
   toast(`${role === "admin" ? "Administrator" : "Agent"} ${name} added as ${code}`);
+}
+
+function openEditUser(id) {
+  const u = userById(id);
+  if (!u) return;
+  if (!canEditStaff(u)) {
+    return toast(
+      isOwnerUser(u) || u.role === "admin"
+        ? `Only ${OWNER_CODE} (Main Organisation Owner) can edit this account`
+        : "Your account does not have permission to edit team roles",
+      "err"
+    );
+  }
+  ui.editUser = id;
+  const ownerTarget = isOwnerUser(u);
+
+  $("#ue-code").textContent = u.code;
+  $("#ue-role-badge").innerHTML = roleChip(u.role, u);
+  $("#ue-owner-note").hidden = !ownerTarget;
+  $("#ue-name").value = u.name || "";
+
+  const roleSel = $("#ue-role");
+  const adminOpt = roleSel.querySelector('option[value="admin"]');
+  if (adminOpt) {
+    adminOpt.disabled = !isOwner();
+    adminOpt.textContent = isOwner()
+      ? "ADMINISTRATOR — admin workspace"
+      : "ADMINISTRATOR — ADM-01 owner only";
+  }
+  roleSel.value = u.role === "admin" ? "admin" : "agent";
+  roleSel.disabled = ownerTarget || (session && u.id === session.userId);
+
+  const assigned = new Set(u.siteIds || []);
+  $("#ue-sites").innerHTML = db.sites.map((s) => `
+    <label class="check"><input type="checkbox" value="${s.id}" ${assigned.has(s.id) ? "checked" : ""} ${ownerTarget ? "disabled" : ""} /> ${esc(s.name)}</label>`).join("")
+    || `<p class="hint">No sites created yet.</p>`;
+
+  syncEditUserRole(roleSel.value, effectivePrivileges(u), ownerTarget);
+  $("#modal-user-edit").hidden = false;
+  setTimeout(() => $("#ue-name").focus(), 40);
+}
+
+function syncEditUserRole(role, selectedPrivs = null, forceLocked = null) {
+  const u = userById(ui.editUser);
+  const locked = forceLocked !== null ? forceLocked : isOwnerUser(u);
+  $("#ue-sites-wrap").hidden = role === "admin";
+  $("#ue-priv-tools").hidden = locked;
+  const keys = Array.isArray(selectedPrivs) ? selectedPrivs : defaultPrivilegesForRole(role);
+  renderPrivilegeChecklist($("#ue-privs"), role, keys, locked);
+}
+
+async function saveUserEdit() {
+  const u = userById(ui.editUser);
+  if (!u) return;
+  if (!canEditStaff(u)) return toast("Permission denied", "err");
+
+  const ownerTarget = isOwnerUser(u);
+  const name = $("#ue-name").value.trim();
+  const role = ownerTarget ? "admin" : ($("#ue-role").value === "admin" ? "admin" : "agent");
+  const siteIds = role === "admin" ? [] : $$("#ue-sites input:checked").map((c) => c.value);
+  const privileges = ownerTarget
+    ? ALL_ADMIN_PRIV_KEYS.slice()
+    : $$("#ue-privs input:checked").map((c) => c.value);
+
+  if (!name) return toast("Name cannot be empty", "err");
+  if (!ownerTarget && role === "admin" && !isOwner()) {
+    return toast(`Only ${OWNER_CODE} (Main Organisation Owner) can grant Administrator access`, "err");
+  }
+  if (role === "agent" && siteIds.length === 0) {
+    return toast("Assign the agent to at least one site", "err");
+  }
+
+  const btn = $("#ue-save");
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "SAVING…";
+  try {
+    const patch = ownerTarget
+      ? { name, role: "admin", siteIds: [], privileges: ALL_ADMIN_PRIV_KEYS.slice() }
+      : { name, role, siteIds, privileges };
+    await Backend.update("users", u.id, patch);
+    const roleChanged = u.role !== patch.role;
+    const sitesChanged = JSON.stringify(u.siteIds || []) !== JSON.stringify(patch.siteIds || []);
+    Object.assign(u, patch);
+    save();
+    $("#modal-user-edit").hidden = true;
+    renderAll();
+    toast(
+      roleChanged || sitesChanged
+        ? `${u.name} (${u.code}) updated — role/site changes apply on their next sign-in`
+        : `${u.name} (${u.code}) updated`
+    );
+  } catch (e) {
+    toast(cloudError(e), "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
 }
 
 /* ------------------------------------------------------------
@@ -947,6 +1114,8 @@ function renderAccountsTable(tbodySel, emptySel, tableSel, siteId, adminView) {
 /* --- Client Deduplication & Merging Modal --- */
 
 function openMergeModal(defaultAccountId = null) {
+  const canMerge = isAdmin() ? hasPrivilege("manage_credit") : hasPrivilege("merge_clients");
+  if (!canMerge) return toast("Your account does not have permission to merge client profiles", "err");
   const site = currentSiteId() || (session && session.siteId) || "";
   const accounts = accountsInScope(site);
   if (accounts.length < 2) {
@@ -1393,6 +1562,9 @@ function openAdminCashout() {
 }
 
 function openVoidCashout(id) {
+  if (!isAdmin() || !hasPrivilege("reverse_sales")) {
+    return toast("Your account does not have permission to void cash hand-overs", "err");
+  }
   const c = db.cashouts.find((x) => x.id === id);
   if (!c) return;
   if (c.voidedAt) return toast("That hand-over is already voided", "err");
@@ -1891,6 +2063,7 @@ function renderCloud() {
     <div><dt>PROJECT</dt><dd>${esc((Backend.config || {}).projectId || "—")}</dd></div>
     <div><dt>DATABASE</dt><dd>${esc((Backend.config || {}).firestoreDatabaseId || "(default)")}</dd></div>
     <div><dt>SIGNED IN AS</dt><dd>${esc((currentUser() || {}).name || "—")}</dd></div>
+    <div><dt>SHOP SETUP</dt><dd><span class="chip chip-ok"><i></i>LOCKED</span><span class="cell-sub">First-run setup is closed &amp; hidden on the login screen</span></dd></div>
     <div><dt>RECORDS HELD</dt><dd>${db.sites.length} sites · ${db.users.length} staff · ${db.vouchers.length} vouchers · ${db.sales.length} sales</dd></div>`;
 
   const box = $("#cloud-config");

@@ -34,6 +34,7 @@ await env.clearFirestore();
 
 // contexts
 const admin = env.authenticatedContext("admin1", { role: "admin", siteIds: [] }).firestore();
+const admin2 = env.authenticatedContext("admin2", { role: "admin", siteIds: [] }).firestore();
 const agentA = env.authenticatedContext("agentA", { role: "agent", siteIds: [SITE_A] }).firestore();
 const agentB = env.authenticatedContext("agentB", { role: "agent", siteIds: [SITE_B] }).firestore();
 const anon = env.unauthenticatedContext().firestore();
@@ -53,6 +54,7 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(d, "sites", SITE_B), { name: "Kiosk", code: "S-02", status: "active" });
   await setDoc(doc(d, "staff", "agentA"), { name: "A", code: "AG-01", role: "agent", siteIds: [SITE_A], status: "active" });
   await setDoc(doc(d, "staff", "admin1"), { name: "Boss", code: "ADM-01", role: "admin", siteIds: [], status: "active" });
+  await setDoc(doc(d, "staff", "admin2"), { name: "CoAdmin", code: "ADM-02", role: "admin", siteIds: [], status: "active" });
   // agentB's record matters even though every agentB case expects a denial.
   // Without it those writes would be refused for having no staff record at
   // all, and the site scoping they exist to prove would go untested.
@@ -60,6 +62,7 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(d, "staff", "agentS"), { name: "S", code: "AG-09", role: "agent", siteIds: [SITE_A], status: "inactive" });
   await setDoc(doc(d, "staff", "adminS"), { name: "ExBoss", code: "ADM-09", role: "admin", siteIds: [], status: "inactive" });
   await setDoc(doc(d, "staffAuth", "agentA"), { hash: "secret", salt: "s" });
+  await setDoc(doc(d, "setupAuth", "bootstrap"), { hash: "secret", salt: "s", algo: "scrypt" });
   await setDoc(doc(d, "vouchers", "vS-1"), { code: "W5-S", type: "V5", siteId: SITE_A, status: "available", uploadedAt: "2026-08-01T00:00:03Z" });
   await setDoc(doc(d, "vouchers", "vA-1"), { code: "W5-A", type: "V5", siteId: SITE_A, status: "available", uploadedAt: "2026-08-01T00:00:00Z" });
   await setDoc(doc(d, "vouchers", "vA-2"), { code: "W5-B", type: "V5", siteId: SITE_A, status: "available", uploadedAt: "2026-08-01T00:00:01Z" });
@@ -82,6 +85,16 @@ await check("nobody can write PIN material", async () => {
   await assertFails(setDoc(doc(agentA, "staffAuth", "agentA"), { hash: "x" }));
 });
 
+/* ---------------- setup authorisation codes are unreachable ---------------- */
+await check("nobody can read or write setupAuth — not even an admin", async () => {
+  await assertFails(getDoc(doc(admin, "setupAuth", "bootstrap")));
+  await assertFails(getDoc(doc(agentA, "setupAuth", "bootstrap")));
+  await assertFails(getDoc(doc(anon, "setupAuth", "bootstrap")));
+  await assertFails(setDoc(doc(admin, "setupAuth", "bootstrap"), { hash: "x", salt: "y" }));
+  await assertFails(setDoc(doc(agentA, "setupAuth", "bootstrap"), { hash: "x", salt: "y" }));
+  await assertFails(setDoc(doc(anon, "setupAuth", "bootstrap"), { hash: "x", salt: "y" }));
+});
+
 /* ---------------- unauthenticated is locked out ---------------- */
 await check("signed-out clients read nothing", async () => {
   await assertFails(getDocs(collection(anon, "sales")));
@@ -97,10 +110,24 @@ await check("an agent cannot create staff or grant itself admin", async () => {
 await check("even an admin cannot create staff directly (functions only)", async () => {
   await assertFails(setDoc(doc(admin, "staff", "newguy2"), { name: "M", code: "Y", role: "agent", status: "active", siteIds: [] }));
 });
-await check("an admin can suspend staff but not rewrite their code", async () => {
-  await assertSucceeds(updateDoc(doc(admin, "staff", "agentA"), { status: "inactive", role: "agent", code: "AG-01" }));
+await check("an admin can suspend staff and edit agent privileges, but not rewrite their code", async () => {
+  await assertSucceeds(updateDoc(doc(admin, "staff", "agentA"), { status: "inactive", role: "agent", code: "AG-01", privileges: ["sell_credit"] }));
   await assertFails(updateDoc(doc(admin, "staff", "agentA"), { code: "HACK", role: "agent" }));
   await env.withSecurityRulesDisabled(async (c) => updateDoc(doc(c.firestore(), "staff", "agentA"), { status: "active" }));
+});
+await check("ADM-01 (Main Organisation Owner) cannot be demoted, suspended, edited, or deleted by another admin", async () => {
+  await assertFails(updateDoc(doc(admin2, "staff", "admin1"), { name: "Hijacked" }));
+  await assertFails(updateDoc(doc(admin2, "staff", "admin1"), { role: "agent" }));
+  await assertFails(updateDoc(doc(admin2, "staff", "admin1"), { status: "inactive" }));
+  await assertFails(deleteDoc(doc(admin2, "staff", "admin1")));
+  await assertFails(updateDoc(doc(admin, "staff", "admin1"), { role: "agent" }));
+  await assertFails(updateDoc(doc(admin, "staff", "admin1"), { status: "inactive" }));
+  await assertSucceeds(updateDoc(doc(admin, "staff", "admin1"), { name: "Main Boss" }));
+});
+await check("only ADM-01 can promote to admin or edit another admin's privileges", async () => {
+  await assertFails(updateDoc(doc(admin2, "staff", "agentA"), { role: "admin", siteIds: [] }));
+  await assertSucceeds(updateDoc(doc(admin2, "staff", "agentA"), { privileges: ["settle_credit"] }));
+  await assertSucceeds(updateDoc(doc(admin, "staff", "admin2"), { privileges: ["manage_vouchers", "view_reports"] }));
 });
 
 /* ---------------- site scoping ---------------- */

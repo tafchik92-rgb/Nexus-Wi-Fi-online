@@ -126,6 +126,11 @@ const Backend = {
   unsubs: [],
   config: null,
   uid: null,
+  // Fail closed: assume the shop is already initialised (setup link hidden)
+  // until shopStatus explicitly reports initialized === false.
+  shopInitialized: true,
+  setupAuthorized: false,
+  shopStatusChecked: false,
 
   /* ---------------- config ---------------- */
   // Which Firebase project this till talks to. A config saved from the
@@ -273,8 +278,33 @@ const Backend = {
   },
 
   /* ---------------- auth ---------------- */
-  async bootstrap({ name, code, pin, siteName }) {
-    await this.call("bootstrap", { name, code, pin, siteName });
+  async fetchShopStatus() {
+    if (!this.ready) {
+      this.shopInitialized = true;
+      this.setupAuthorized = false;
+      this.shopStatusChecked = false;
+      return { initialized: true, setupAuthorized: false };
+    }
+    try {
+      const res = await this.call("shopStatus");
+      this.shopInitialized = !(res && res.initialized === false);
+      this.setupAuthorized = !!(res && res.setupAuthorized === true);
+      this.shopStatusChecked = true;
+      return { initialized: this.shopInitialized, setupAuthorized: this.setupAuthorized };
+    } catch (_) {
+      // Fail closed if the status function cannot be reached or is not deployed yet.
+      this.shopInitialized = true;
+      this.setupAuthorized = false;
+      this.shopStatusChecked = false;
+      return { initialized: true, setupAuthorized: false };
+    }
+  },
+
+  async bootstrap({ name, code, pin, siteName, authCode }) {
+    await this.call("bootstrap", { name, code, pin, siteName, authCode });
+    this.shopInitialized = true;
+    this.setupAuthorized = false;
+    this.shopStatusChecked = true;
     return this.signIn(code, pin);
   },
 
@@ -786,7 +816,7 @@ const Backend = {
     const base = emu
       ? `http://${host}:5001/${cfg.projectId}/${region}`
       : `https://${region}-${cfg.projectId}.cloudfunctions.net`;
-    for (const fn of ["bootstrap", "signIn", "createStaff", "changePin", "resetPin"]) {
+    for (const fn of ["shopStatus", "bootstrap", "signIn", "createStaff", "changePin", "resetPin"]) {
       try {
         const r = await fetch(`${base}/${fn}`, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: '{"data":{}}',
@@ -801,7 +831,15 @@ const Backend = {
         } else if (ran || r.ok) {
           // any callable-protocol reply (invalid-argument, unauthenticated, …)
           // proves the function is deployed, reachable and executing
-          add(`Function ${fn}`, "ok", em || `HTTP ${r.status}`, "");
+          let detail = em || `HTTP ${r.status}`;
+          if (fn === "shopStatus" && j && j.result && typeof j.result.initialized === "boolean") {
+            detail = j.result.initialized
+              ? "shop initialised — first-run setup locked"
+              : (j.result.setupAuthorized
+                ? "uninitialised — organisation setup code active"
+                : "uninitialised — setup locked (no organisation code issued)");
+          }
+          add(`Function ${fn}`, "ok", detail, "");
         } else if (r.status === 404) {
           add(`Function ${fn}`, "fail", "Not deployed", "Run: bash deploy.sh");
         } else if (r.status === 403 || r.status === 401) {

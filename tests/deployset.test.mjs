@@ -18,6 +18,7 @@
      node tests/deployset.test.mjs
    ============================================================ */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 let chromium;
@@ -86,10 +87,10 @@ check(missing.length === 0,
 /* ---------- and the things that should never be published are not ---------- */
 const banned = shipped.filter((f) =>
   f.endsWith('.log') || f.startsWith('dist/') || f.startsWith('tests/')
-  || f.startsWith('functions/') || f.includes('node_modules/')
-  || f === 'deploy.sh' || f === 'firestore.rules');
+  || f.startsWith('functions/') || f.startsWith('scripts/') || f.includes('node_modules/')
+  || f === 'deploy.sh' || f === 'firestore.rules' || f === 'firebase-blueprint.json');
 check(banned.length === 0,
-  'logs, build output, tests and the deploy script stay off the web',
+  'logs, build output, scripts, tests and the deploy script stay off the web',
   banned.length ? `would be published: ${banned.join(', ')}` : 'none of them ship');
 
 /* ---------- the shipped set is a working app ---------- */
@@ -117,6 +118,25 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
 await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${PROJECT}/accounts`, { method: 'DELETE' });
 
+// Seed an organisation-issued setup authorisation code into server-only setupAuth/bootstrap.
+const AUTH_CODE = 'NXS-TEST-7K4P-9M2Q';
+const authSalt = crypto.randomBytes(16).toString('hex');
+const authHash = crypto.scryptSync(AUTH_CODE.replace(/-/g, ''), authSalt, 64, { N: 16384, r: 8, p: 1 }).toString('hex');
+await fetch(`http://127.0.0.1:8080/v1/projects/${PROJECT}/databases/(default)/documents/setupAuth/bootstrap`, {
+  method: 'PATCH',
+  headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    fields: {
+      hash: { stringValue: authHash },
+      salt: { stringValue: authSalt },
+      algo: { stringValue: 'scrypt' },
+      failedAttempts: { integerValue: '0' },
+      lockedUntil: { nullValue: null },
+      usedAt: { nullValue: null },
+    },
+  }),
+});
+
 const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
 const ctx = await b.newContext({ serviceWorkers: 'block' });
 const p = await ctx.newPage();
@@ -138,15 +158,24 @@ check(missed.length === 0, 'the app asks for nothing the deploy left behind',
 check(errors.length === 0, 'it boots with no script errors',
   errors.length ? errors.join(' | ') : 'clean');
 
-// Setting up a shop is the first thing a new deploy has to be able to do.
+// Setting up a shop requires the organisation authorisation code.
 await p.click('[data-action=show-setup]'); await p.waitForTimeout(300);
+await p.fill('#st-auth', AUTH_CODE);
 await p.fill('#st-name', 'Ada Mensah'); await p.fill('#st-code', 'ADM-01');
 await p.fill('#st-pin', '1234'); await p.fill('#st-site', 'Gloy Mine Camp');
 await p.click('#setup-form button[type=submit]');
 let opened = true;
 await p.waitForSelector('#app:not([hidden])', { timeout: 40000 }).catch(() => { opened = false; });
-check(opened, 'and a shop can be set up and signed into on it',
+check(opened, 'and an authorised shop can be set up and signed into on it',
   opened ? 'the workspace opened' : (await p.locator('#setup-err').innerText().catch(() => 'no error shown')));
+
+// Once initialised, signing out must hide "set up a new shop" automatically.
+if (opened) {
+  await p.click('#btn-logout'); await p.waitForTimeout(1000);
+  const setupLinkCount = await p.locator('[data-action=show-setup]').count();
+  check(setupLinkCount === 0, 'first-run setup link hides automatically once initialised',
+    setupLinkCount === 0 ? 'hidden on login screen' : `found ${setupLinkCount} link(s)`);
+}
 
 await b.close();
 server.close();

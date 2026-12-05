@@ -26,7 +26,7 @@ function renderTerminal() {
 
   $("#term-operator").innerHTML = `
     <span class="op-name">${esc(user.name)}</span>
-    <span class="op-meta">${esc(user.code)} · ${roleChip(user.role)}</span>`;
+    <span class="op-meta">${esc(user.code)} · ${roleChip(user.role, user)}</span>`;
   $("#term-site").textContent = site ? siteName(site)
     : choices.length ? "CHOOSE A SITE" : "NO SITE";
 
@@ -47,7 +47,14 @@ function renderTerminal() {
     </button>`;
   }).join("");
 
-  $$("#pay-seg .seg-btn").forEach((b) => b.classList.toggle("is-active", b.dataset.pay === ui.sale.pay));
+  const canCredit = isAdmin() || hasPrivilege("sell_credit");
+  if (!canCredit && ui.sale.pay === "credit") ui.sale.pay = "cash";
+  $$("#pay-seg .seg-btn").forEach((b) => {
+    const lockedCredit = b.dataset.pay === "credit" && !canCredit;
+    b.disabled = lockedCredit;
+    b.title = lockedCredit ? "Credit sales privilege is disabled for your account" : "";
+    b.classList.toggle("is-active", b.dataset.pay === ui.sale.pay);
+  });
   $("#credit-warn").hidden = ui.sale.pay !== "credit";
 
   renderSummary();
@@ -180,6 +187,9 @@ async function completeSale() {
   const phone = $("#c-phone").value.trim();
   const price = VTYPES[type].price;
   const onCredit = ui.sale.pay === "credit" && price > 0;
+  if (onCredit && !isAdmin() && !hasPrivilege("sell_credit")) {
+    return toast("Your account does not have permission to issue vouchers on credit", "err");
+  }
 
   // Deduplication check when selling on credit:
   // If not an exact match and a similar profile exists, verify with the operator
@@ -609,6 +619,9 @@ function exportClientLedgerCSV() {
 const exportStatementLedgerCSV = exportClientLedgerCSV;
 
 function openSettle(accountId) {
+  if (!isAdmin() && !hasPrivilege("settle_credit")) {
+    return toast("Your account does not have permission to collect credit settlements", "err");
+  }
   const acc = accountById(accountId);
   if (!acc) return;
   const balance = accountBalance(accountId);
@@ -729,7 +742,9 @@ function renderMonthEnd() {
       </tbody>
     </table></div>`;
 
-  $("#btn-close-month").disabled = !!closed;
+  const canClose = isAdmin() || hasPrivilege("close_month");
+  $("#btn-close-month").disabled = !!closed || !canClose;
+  $("#btn-close-month").title = !canClose ? "Month-end closing privilege is disabled for your account" : "";
   $("#btn-close-month").textContent = closed ? "✓ MONTH CLOSED" : "▣ CLOSE MONTH";
 }
 
@@ -809,14 +824,20 @@ function renderCashout() {
         </tr>`).join("")}
       </tbody></table></div>`);
 
-  $("#btn-cashout").disabled = !site;
-  $("#btn-cashout").title = site ? "" : "Choose a single site first — cash is accounted for per site";
+  const canCashout = isAdmin() || hasPrivilege("record_cashout");
+  $("#btn-cashout").disabled = !site || !canCashout;
+  $("#btn-cashout").title = !canCashout
+    ? "Cash hand-over privilege is disabled for your account"
+    : (site ? "" : "Choose a single site first — cash is accounted for per site");
 }
 
 // The month defaults to the oldest one still owing, not the one on screen.
 // Paying against this month while an older one is short is how a shortfall
 // gets buried, and the agent is rarely the one who notices.
 function openCashout() {
+  if (!isAdmin() && !hasPrivilege("record_cashout")) {
+    return toast("Your account does not have permission to record cash hand-overs", "err");
+  }
   const user = currentUser();
   const site = terminalSiteId();
   if (!site) return toast("Choose a single site first — cash is accounted for per site", "err");
@@ -908,6 +929,9 @@ async function submitCashout() {
 }
 
 async function closeMonth() {
+  if (!isAdmin() && !hasPrivilege("close_month")) {
+    return toast("Your account does not have permission to submit month-end closings", "err");
+  }
   const user = currentUser();
   const period = $("#me-period").value || monthKey(new Date());
   const site = terminalSiteId();

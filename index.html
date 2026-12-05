@@ -129,6 +129,8 @@
       <p class="setup-lead" id="setup-lead">No staff accounts exist on this device yet. Create the administrator who will run the shop — you'll sign in with this code and PIN from now on.</p>
 
       <form id="setup-form" class="stack" autocomplete="off">
+        <label class="lbl" for="st-auth">ORGANISATION AUTHORISATION CODE <span class="dim">— single-use, issued by HQ</span></label>
+        <input class="field mono" id="st-auth" maxlength="64" placeholder="NXS-XXXX-XXXX" autocomplete="off" required />
         <label class="lbl" for="st-name">YOUR NAME</label>
         <input class="field" id="st-name" maxlength="60" placeholder="e.g. Ada Mensah" required />
         <label class="lbl" for="st-code">STAFF CODE</label>
@@ -140,9 +142,9 @@
           <input class="field" id="st-site" maxlength="50" value="Main Shop" />
         </div>
         <p class="login-err" id="setup-err" hidden></p>
-        <button class="btn btn-primary btn-big" type="submit">▸ CREATE ADMINISTRATOR</button>
+        <button class="btn btn-primary btn-big" type="submit">▸ AUTHORISE &amp; CREATE ADMINISTRATOR</button>
       </form>
-      <p class="login-foot">This only succeeds while the project has no staff at all. Stuck on an error? <button type="button" class="link-btn" data-action="diagnose">Run backend diagnostics</button>.</p>
+      <p class="login-foot">Verified on the server with a single-use organisation authorisation code. Only works while no staff exist on the server. Stuck on an error? <button type="button" class="link-btn" data-action="diagnose">Run backend diagnostics</button>.</p>
     </div>
 
     <!-- Which build this device is on, readable before anyone signs in —
@@ -179,7 +181,10 @@
         <select id="site-scope" class="field field-site" aria-label="Active site"></select>
         <div class="who">
           <span class="who-name" id="user-name">—</span>
-          <span class="who-meta" id="user-meta"></span>
+          <span class="who-meta">
+            <button type="button" class="user-id-badge" id="user-id-badge" title="Click to copy User ID"><span class="uid-lbl">ID</span><span id="user-id-code">—</span></button>
+            <span id="user-meta"></span>
+          </span>
         </div>
         <button class="btn btn-ghost btn-xs" id="btn-install" title="Install this till on the device" hidden>⤓ INSTALL</button>
         <button class="btn btn-ghost btn-xs" id="btn-pin" title="Change your PIN">⚿ PIN</button>
@@ -277,17 +282,28 @@
                   <label class="lbl">ASSIGNED SITES</label>
                   <div id="u-sites" class="checks"></div>
                 </div>
+                <div id="u-privs-wrap">
+                  <div class="priv-head">
+                    <label class="lbl">PRIVILEGES</label>
+                    <div class="priv-tools">
+                      <button type="button" class="link-btn" id="u-priv-all">all</button>
+                      <span class="dim">·</span>
+                      <button type="button" class="link-btn" id="u-priv-none">none</button>
+                    </div>
+                  </div>
+                  <div id="u-privs" class="priv-list"></div>
+                </div>
                 <label class="lbl" for="u-pin">INITIAL PIN <span class="dim">— 4–8 digits</span></label>
                 <input class="field mono" id="u-pin" inputmode="numeric" maxlength="8" placeholder="1234" required />
                 <button class="btn btn-primary" type="submit">＋ CREATE ACCOUNT</button>
-                <p class="hint">Agents only see the terminal, their site's credit accounts, and their own month-end close.</p>
+                <p class="hint"><b>ADM-01</b> is the main organisation owner and holds full, non-revocable access. Only ADM-01 can grant or edit Administrator accounts.</p>
               </form>
             </section>
             <section class="panel">
               <header class="panel-head"><h2>STAFF ROSTER</h2><p class="panel-note" id="team-note"></p></header>
               <div class="table-wrap">
                 <table class="grid-table" id="team-table">
-                  <thead><tr><th>NAME</th><th>CODE</th><th>ROLE</th><th>SITES</th><th>STATUS</th><th class="num">SALES</th><th class="num">REVENUE</th><th>ACTIONS</th></tr></thead>
+                  <thead><tr><th>NAME</th><th>USER ID</th><th>ROLE</th><th>PRIVILEGES</th><th>SITES</th><th>STATUS</th><th class="num">SALES</th><th class="num">REVENUE</th><th>ACTIONS</th></tr></thead>
                   <tbody id="team-tbody"></tbody>
                 </table>
                 <div id="team-empty" class="empty" hidden>
@@ -1172,6 +1188,51 @@
       <div class="modal-actions">
         <button class="btn btn-ghost" id="site-edit-cancel">CANCEL</button>
         <button class="btn btn-primary" id="site-edit-save">SAVE</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="modal-user-edit" hidden>
+    <div class="modal-box panel" role="dialog" aria-modal="true" aria-labelledby="ue-title">
+      <header class="panel-head"><h2 id="ue-title">✎ EDIT ROLE &amp; PRIVILEGES</h2><span id="ue-role-badge"></span></header>
+      <div class="ue-meta-bar">
+        <span class="lbl" style="margin:0">USER ID</span>
+        <span class="mono strong" id="ue-code">—</span>
+      </div>
+      <div class="ue-owner-banner" id="ue-owner-note" hidden>
+        <b>ADM-01</b> is the Main Organisation Owner. Role, status and full privileges are permanently locked on this account.
+      </div>
+      <div class="stack">
+        <label class="lbl" for="ue-name">FULL NAME</label>
+        <input class="field" id="ue-name" maxlength="60" required />
+
+        <label class="lbl" for="ue-role">ROLE</label>
+        <select class="field" id="ue-role">
+          <option value="agent">SALES AGENT — terminal, credit, month-end</option>
+          <option value="admin">ADMINISTRATOR — admin workspace</option>
+        </select>
+
+        <div id="ue-sites-wrap">
+          <label class="lbl">ASSIGNED SITES</label>
+          <div id="ue-sites" class="checks"></div>
+        </div>
+
+        <div id="ue-privs-wrap">
+          <div class="priv-head">
+            <label class="lbl">PRIVILEGES</label>
+            <div class="priv-tools" id="ue-priv-tools">
+              <button type="button" class="link-btn" id="ue-priv-all">select all</button>
+              <span class="dim">·</span>
+              <button type="button" class="link-btn" id="ue-priv-none">clear all</button>
+            </div>
+          </div>
+          <div id="ue-privs" class="priv-list"></div>
+        </div>
+      </div>
+      <p class="hint" id="ue-hint">Privilege changes apply live immediately. Role or site assignment changes take effect the next time this staff member signs in.</p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="ue-cancel">CANCEL</button>
+        <button class="btn btn-primary" id="ue-save">SAVE CHANGES</button>
       </div>
     </div>
   </div>

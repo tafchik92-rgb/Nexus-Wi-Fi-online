@@ -9,9 +9,10 @@
 # no keys to copy, nothing to paste. It also runs fine on your own
 # machine once `firebase login` has been done.
 #
-#   bash deploy.sh                 # deploy everything
-#   bash deploy.sh --rules-only    # just the security rules and indexes
-#   bash deploy.sh --with-hosting  # also build and deploy the web app
+#   bash deploy.sh                     # deploy everything
+#   bash deploy.sh --rules-only        # just the security rules and indexes
+#   bash deploy.sh --with-hosting      # also build and deploy the web app
+#   bash deploy.sh --issue-setup-code  # issue a one-time shop setup code
 # ============================================================
 set -euo pipefail
 
@@ -25,16 +26,25 @@ die()  { printf '%s\n' "${RED}  ✗ $*${OFF}" >&2; exit 1; }
 
 TARGETS="firestore:rules,firestore:indexes,functions"
 WITH_HOSTING=0
+ISSUE_CODE=0
 for arg in "$@"; do
   case "$arg" in
-    --rules-only)   TARGETS="firestore:rules,firestore:indexes" ;;
-    --with-hosting) WITH_HOSTING=1 ;;
-    -h|--help)      sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *)              die "Unknown option: $arg" ;;
+    --rules-only)       TARGETS="firestore:rules,firestore:indexes" ;;
+    --with-hosting)     WITH_HOSTING=1 ;;
+    --issue-setup-code) ISSUE_CODE=1 ;;
+    -h|--help)          sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *)                  die "Unknown option: $arg" ;;
   esac
 done
 
 cd "$(dirname "$0")"
+
+if [ "$ISSUE_CODE" = "1" ]; then
+  say "Issuing a single-use organisation setup authorisation code"
+  npm install --prefix functions --no-audit --no-fund --silent
+  node scripts/issue-setup-code.mjs
+  exit 0
+fi
 
 # ---------- project ----------
 say "Reading the project id"
@@ -165,7 +175,7 @@ $FB deploy --only "$TARGETS" --project "$PROJECT" --non-interactive --force
 # policies can strip it — and the failure then looks like a bare "internal".
 if command -v gcloud >/dev/null; then
   say "Ensuring the functions accept callers"
-  for FN in bootstrap signin createstaff changepin resetpin; do
+  for FN in shopstatus bootstrap signin createstaff changepin resetpin; do
     gcloud functions add-invoker-policy-binding "$FN" \
       --region="us-central1" --member="allUsers" --project "$PROJECT" --quiet >/dev/null 2>&1 || true
   done
@@ -173,17 +183,17 @@ if command -v gcloud >/dev/null; then
 fi
 
 # ---------- verify ----------
-# Probe each function over plain HTTP: a 400 invalid-argument reply proves it
+# Probe each function over plain HTTP: a 200/400/401 reply proves it
 # is deployed, reachable and executing. Anything else is named right here.
 say "Verifying the deployed functions"
 VERIFY_FAIL=0
-for FN in bootstrap signIn createStaff changePin resetPin; do
+for FN in shopStatus bootstrap signIn createStaff changePin resetPin; do
   CODE="$(curl -s -o /tmp/fn_probe -w '%{http_code}' -X POST \
     -H 'Content-Type: application/json' -d '{"data":{}}' \
     "https://us-central1-$PROJECT.cloudfunctions.net/$FN" 2>/dev/null || echo 000)"
   BODY="$(head -c 200 /tmp/fn_probe 2>/dev/null || true)"
   case "$CODE" in
-    400|401) ok "$FN is live" ;;
+    200|400|401) ok "$FN is live" ;;
     404)     warn "$FN NOT FOUND — the deploy did not create it"; VERIFY_FAIL=1 ;;
     403)     warn "$FN is blocked (invoker permission)"; VERIFY_FAIL=1 ;;
     500)     warn "$FN crashes: $BODY"; VERIFY_FAIL=1 ;;
@@ -191,7 +201,7 @@ for FN in bootstrap signIn createStaff changePin resetPin; do
     *)       warn "$FN answered HTTP $CODE: $BODY"; VERIFY_FAIL=1 ;;
   esac
 done
-[ "$VERIFY_FAIL" = "0" ] && ok "all five functions verified" \
+[ "$VERIFY_FAIL" = "0" ] && ok "all six functions verified" \
   || warn "Some functions failed verification — run the app's Admin → CLOUD → RUN DIAGNOSTICS for details"
 
 # ---------- what now ----------
@@ -200,9 +210,11 @@ cat <<EOS
 ${GRN}${BOLD}Backend deployed to ${PROJECT}${OFF}
 
 ${BOLD}Finish in the app:${OFF}
-  1. Admin → CLOUD → CONNECT      ${DIM}(your config is already filled in)${OFF}
-  2. Sign out, then "set up a new shop" to create the admin on the server
-  3. PUSH LOCAL DATA TO CLOUD, then reset each agent's PIN under Team
+  1. For a brand-new shop, issue a one-time setup code first:
+       ${BOLD}bash deploy.sh --issue-setup-code${OFF}
+  2. Open the app, click "set up a new shop" and enter the organisation code
+     (once initialised, the setup link hides automatically on every till)
+  3. PUSH LOCAL DATA TO CLOUD if migrating, then reset each agent's PIN under Team
   4. Once that all works, set ${BOLD}autoConnect: true${OFF} in firebase-config.js
 
 ${BOLD}If sign-in fails${OFF}, check these are on in the Firebase console:

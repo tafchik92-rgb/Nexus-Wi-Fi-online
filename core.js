@@ -37,6 +37,45 @@ const EXPENSE_CATEGORIES = {
 };
 const EXPENSE_CATEGORY_ORDER = ["salaries", "data_plan", "licenses", "hardware", "other"];
 
+// Main organisation owner — always holds full authority and cannot be demoted,
+// suspended, deleted, or stripped of privileges by anyone else.
+const OWNER_CODE = "ADM-01";
+
+const ADMIN_PRIVILEGES = [
+  { key: "manage_team",     label: "MANAGE TEAM & ROLES",   desc: "Add/edit agents, reset agent PINs, suspend staff" },
+  { key: "manage_vouchers", label: "VOUCHER STOCK",         desc: "Upload, generate, import, and purge voucher codes" },
+  { key: "manage_sites",    label: "MANAGE SITES",          desc: "Open, rename, close, and delete sites" },
+  { key: "manage_credit",   label: "CREDIT & MERGE",        desc: "Oversee credit accounts and merge/unmerge clients" },
+  { key: "reverse_sales",   label: "REVERSE & VOID",        desc: "Reverse sales and void cash hand-overs" },
+  { key: "view_reports",    label: "REPORTS & EXPORTS",     desc: "View monthly P&L reports and export CSV ledgers" },
+  { key: "manage_cashouts", label: "RECEIVE CASH-OUTS",     desc: "Record and reconcile agent cash hand-overs" },
+  { key: "manage_expenses", label: "EXPENSES LEDGER",       desc: "Log, repeat monthly, and void operational expenses" },
+  { key: "manage_cloud",    label: "CLOUD & SYSTEM",        desc: "Switch Firebase project, push local data, run repairs" },
+];
+
+const AGENT_PRIVILEGES = [
+  { key: "sell_credit",    label: "ISSUE ON CREDIT",        desc: "Sell vouchers on customer credit at the terminal" },
+  { key: "settle_credit",  label: "COLLECT SETTLEMENTS",    desc: "Record payments against customer credit balances" },
+  { key: "merge_clients",  label: "MERGE CLIENTS",          desc: "Merge duplicate customer profiles at assigned sites" },
+  { key: "record_cashout", label: "RECORD CASH-OUTS",       desc: "Log cash hand-overs in the Month-End view" },
+  { key: "close_month",    label: "CLOSE MONTH",            desc: "Submit month-end closing snapshots" },
+];
+
+const ALL_ADMIN_PRIV_KEYS = ADMIN_PRIVILEGES.map((p) => p.key);
+const ALL_AGENT_PRIV_KEYS = AGENT_PRIVILEGES.map((p) => p.key);
+
+const ADMIN_SUBTAB_PRIV = {
+  dash:     null,
+  team:     "manage_team",
+  vouchers: "manage_vouchers",
+  sites:    "manage_sites",
+  credit:   "manage_credit",
+  reports:  "view_reports",
+  cash:     "manage_cashouts",
+  expenses: "manage_expenses",
+  cloud:    "manage_cloud",
+};
+
 /* ------------------------------------------------------------
    Tiny helpers
    ------------------------------------------------------------ */
@@ -194,7 +233,55 @@ const savedScope = () => {
 const clearSession = () => { session = null; storage.removeItem(SCOPE_KEY); };
 
 const currentUser = () => (session ? userById(session.userId) : null);
+const isOwnerUser = (u) => !!u && String(u.code || "").toUpperCase() === OWNER_CODE;
+const isOwner = () => isOwnerUser(currentUser());
 const isAdmin = () => { const u = currentUser(); return !!u && u.role === "admin"; };
+
+const privilegesForRole = (role) => (role === "admin" ? ADMIN_PRIVILEGES : AGENT_PRIVILEGES);
+const defaultPrivilegesForRole = (role) => (role === "admin" ? ALL_ADMIN_PRIV_KEYS.slice() : ALL_AGENT_PRIV_KEYS.slice());
+
+function effectivePrivileges(u) {
+  if (!u) return [];
+  if (isOwnerUser(u)) return ALL_ADMIN_PRIV_KEYS.slice();
+  const allowed = new Set(u.role === "admin" ? ALL_ADMIN_PRIV_KEYS : ALL_AGENT_PRIV_KEYS);
+  if (Array.isArray(u.privileges)) {
+    return u.privileges.filter((k) => allowed.has(k));
+  }
+  return defaultPrivilegesForRole(u.role);
+}
+
+function hasPrivilege(key, u = currentUser()) {
+  if (!u) return false;
+  if (!key) return true;
+  if (isOwnerUser(u)) return true;
+  return effectivePrivileges(u).includes(key);
+}
+
+function canEditStaff(target, actor = currentUser()) {
+  if (!actor || !target || actor.role !== "admin") return false;
+  if (isOwnerUser(actor)) return true;
+  if (isOwnerUser(target) || target.role === "admin") return false;
+  return hasPrivilege("manage_team", actor);
+}
+
+function canManageStaffSecurity(target, actor = currentUser()) {
+  if (!actor || !target || actor.role !== "admin") return false;
+  if (isOwnerUser(target)) return false; // ADM-01 can never be suspended, deleted, or have PIN reset by others
+  if (isOwnerUser(actor)) return true;
+  if (target.role === "admin") return false;
+  return hasPrivilege("manage_team", actor);
+}
+
+function privilegeSummary(u) {
+  if (!u) return "—";
+  if (isOwnerUser(u)) return "FULL OWNER ACCESS";
+  const all = u.role === "admin" ? ALL_ADMIN_PRIV_KEYS : ALL_AGENT_PRIV_KEYS;
+  const eff = effectivePrivileges(u);
+  if (eff.length === all.length) return u.role === "admin" ? `FULL ADMIN (${all.length}/${all.length})` : `STANDARD (${all.length}/${all.length})`;
+  if (eff.length === 0) return u.role === "admin" ? "DASHBOARD ONLY" : "CASH SALES ONLY";
+  if (u.role === "agent" && !eff.includes("sell_credit")) return `CASH ONLY · ${eff.length}/${all.length}`;
+  return `${eff.length}/${all.length} PRIVILEGES`;
+}
 
 // Site the session is acting on. Admins may scope to "" (all sites).
 const currentSiteId = () => (session ? session.siteId || "" : "");
@@ -1274,9 +1361,17 @@ const typeChip = (type) => {
 const payChip = (pay) => pay === "cash"
   ? `<span class="chip chip-cash"><i></i>CASH</span>`
   : `<span class="chip chip-credit"><i></i>CREDIT</span>`;
-const roleChip = (role) => role === "admin"
-  ? `<span class="chip chip-admin"><i></i>ADMIN</span>`
-  : `<span class="chip chip-agent"><i></i>AGENT</span>`;
+const roleChip = (role, userOrCode) => {
+  const code = typeof userOrCode === "string"
+    ? userOrCode
+    : (userOrCode && userOrCode.code) || "";
+  if (String(code).toUpperCase() === OWNER_CODE) {
+    return `<span class="chip chip-owner"><i></i>OWNER</span>`;
+  }
+  return role === "admin"
+    ? `<span class="chip chip-admin"><i></i>ADMIN</span>`
+    : `<span class="chip chip-agent"><i></i>AGENT</span>`;
+};
 const statusChip = (status) => status === "active"
   ? `<span class="chip chip-ok"><i></i>ACTIVE</span>`
   : `<span class="chip chip-off"><i></i>INACTIVE</span>`;

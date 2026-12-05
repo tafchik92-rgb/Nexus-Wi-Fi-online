@@ -613,9 +613,19 @@ textarea.field { resize: vertical; }
 /* ---------------- header extras ---------------- */
 .topright { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .field-site { width: auto; min-width: 140px; padding: 7px 10px; font-size: 12px; }
-.who { display: flex; flex-direction: column; gap: 3px; align-items: flex-end; line-height: 1; }
+.who { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; line-height: 1; }
 .who-name { font: 700 12.5px/1 var(--font-ui); letter-spacing: .04em; }
 .who-meta { font: 500 10px/1 var(--font-mono); color: var(--ink-3); display: flex; align-items: center; gap: 6px; }
+.user-id-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: 3px; cursor: pointer;
+  font: 700 10.5px/1 var(--font-mono); letter-spacing: .08em;
+  color: var(--acc); background: rgba(56,225,255,.09);
+  border: 1px solid rgba(56,225,255,.38);
+  transition: border-color .15s, background .15s;
+}
+.user-id-badge:hover { border-color: var(--acc); background: rgba(56,225,255,.16); }
+.user-id-badge .uid-lbl { color: var(--ink-3); font-weight: 600; }
 .statusbar { width: 100%; justify-content: flex-end; order: 9; }
 .tabs { margin-left: 0; }
 .tab[hidden] { display: none; }
@@ -629,6 +639,8 @@ textarea.field { resize: vertical; }
 .tile-warn .tile-value { color: var(--amber); text-shadow: 0 0 22px rgba(255,176,58,.25); }
 
 /* ---------------- chips & cells ---------------- */
+.chip-owner { border-color: rgba(255,196,61,.65); color: #ffd670; background: rgba(255,196,61,.08); }
+.chip-owner i { background: #ffc43d; box-shadow: 0 0 8px rgba(255,196,61,.65); }
 .chip-admin { border-color: rgba(143,123,255,.45); } .chip-admin i { background: #8f7bff; }
 .chip-agent { border-color: rgba(56,225,255,.35); }  .chip-agent i { background: var(--acc); }
 .owed, .owed-strong { color: var(--amber); }
@@ -637,12 +649,41 @@ textarea.field { resize: vertical; }
 .strong { font-weight: 700; color: var(--ink); }
 .cell-none { text-align: center; color: var(--ink-3); padding: 26px; }
 .cell-sites { font-size: 12px; color: var(--ink-2); white-space: normal; max-width: 220px; }
+.cell-privs { font: 600 10.5px/1.3 var(--font-mono); color: var(--ink-2); white-space: nowrap; }
 .row-acts { white-space: nowrap; }
 .row-act.accent { color: var(--acc); }
 .row-act.accent:hover { color: #7df3ff; }
 .tag-you {
   font: 700 9px/1 var(--font-ui); letter-spacing: .12em; color: var(--acc);
   border: 1px solid rgba(56,225,255,.4); border-radius: 3px; padding: 2px 5px; margin-left: 6px;
+}
+.tag-owner {
+  font: 700 9px/1 var(--font-ui); letter-spacing: .12em; color: #ffd670;
+  border: 1px solid rgba(255,196,61,.55); background: rgba(255,196,61,.09);
+  border-radius: 3px; padding: 2px 5px; margin-left: 6px;
+}
+.priv-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.priv-tools { display: flex; gap: 6px; }
+.priv-list { display: grid; grid-template-columns: 1fr; gap: 6px; max-height: 240px; overflow-y: auto; padding-right: 2px; }
+.priv-item {
+  display: flex; align-items: flex-start; gap: 9px; padding: 8px 10px;
+  border: 1px solid var(--line); background: rgba(4,8,16,.55); cursor: pointer;
+}
+.priv-item:hover { border-color: var(--line-2); }
+.priv-item input { margin-top: 2px; accent-color: var(--acc); flex-shrink: 0; }
+.priv-item.is-locked { opacity: .7; cursor: default; }
+.priv-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.priv-label { font: 700 11px/1.2 var(--font-ui); letter-spacing: .08em; color: var(--ink); }
+.priv-desc { font: 400 11px/1.35 var(--font-ui); color: var(--ink-3); }
+.ue-meta-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 11px; border: 1px solid var(--line); background: rgba(4,8,16,.55);
+  margin-bottom: 10px;
+}
+.ue-owner-banner {
+  padding: 9px 11px; font: 600 11.5px/1.45 var(--font-ui);
+  color: #ffd670; background: rgba(255,196,61,.08);
+  border-left: 3px solid #ffc43d; margin-bottom: 10px;
 }
 
 /* ---------------- forms ---------------- */
@@ -743,7 +784,9 @@ textarea.field { resize: vertical; }
 @media (max-width: 1400px) { .brand-copy p { display: none; } }
 @media (max-width: 1180px) {
   .topright { gap: 8px; }
-  .who { display: none; }
+}
+@media (max-width: 640px) {
+  .who-name { display: none; }
 }
 
 /* mark the settle list as a scroll region rather than a clipped edge */

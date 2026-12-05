@@ -27,6 +27,7 @@ const ui = {
   voidCashout: null,
   expFilters: { q: "", cat: "all", period: "", status: "active" },
   voidExpenseId: null,
+  editUser: null,
 };
 
 /* ------------------------------------------------------------
@@ -59,6 +60,13 @@ function showLogin() {
   $("#setup-err").hidden = true;
   $("#lg-code").value = "";
   $("#lg-pin").value = "";
+  const authInput = $("#st-auth");
+  if (authInput && !ui.showSetup) authInput.value = "";
+
+  // Fail closed: never show first-run setup once the shop is initialised.
+  if (ui.showSetup && Backend.shopInitialized !== false) {
+    ui.showSetup = false;
+  }
 
   const state = !hasConfig() ? "connect"
     : !Backend.ready ? "offline"
@@ -85,23 +93,28 @@ function showLogin() {
   }
 
   if (state === "setup") {
+    const authHint = Backend.shopStatusChecked && !Backend.setupAuthorized
+      ? ` <span class="owed">No active authorisation code is currently issued on the server — ask your organisation to issue one first.</span>`
+      : "";
     $("#setup-lead").innerHTML =
-      `Setting up a <b>new shop</b> on <b>${esc(Backend.config.projectId)}</b>. This creates the founding administrator on the server — it only works while no staff exist there yet. ` +
+      `Setting up a <b>new shop</b> on <b>${esc(Backend.config.projectId)}</b>. Enter the single-use <b>organisation authorisation code</b> issued by HQ to create the founding administrator.${authHint} ` +
       `<button type="button" class="link-btn" data-action="show-login">back to sign in</button>`;
-    setTimeout(() => $("#st-name").focus(), 40);
+    setTimeout(() => ($("#st-auth") || $("#st-name")).focus(), 40);
     return;
   }
 
   renderInstall();
+  const canShowSetup = Backend.shopStatusChecked && Backend.shopInitialized === false;
   $("#login-hint").innerHTML =
     `Signing in against <b>${esc(Backend.config.projectId)}</b> — every till shares these records.<br>` +
-    `<button type="button" class="link-btn" data-action="show-setup">set up a new shop</button> · ` +
+    (canShowSetup ? `<button type="button" class="link-btn" data-action="show-setup">set up a new shop</button> · ` : "") +
     `<button type="button" class="link-btn" data-action="diagnose">diagnostics</button>`;
   setTimeout(() => $("#lg-code").focus(), 40);
 }
 
 // First-run bootstrap: create the founding administrator + first site, then sign in.
 async function runSetup() {
+  const authCode = ($("#st-auth") ? $("#st-auth").value : "").trim();
   const name = $("#st-name").value.trim();
   const code = $("#st-code").value.trim().toUpperCase();
   const pin = $("#st-pin").value.trim();
@@ -113,6 +126,7 @@ async function runSetup() {
     $("#setup-form").classList.add("shake");
     setTimeout(() => $("#setup-form").classList.remove("shake"), 500);
   };
+  if (!authCode) return fail("Enter the organisation authorisation code issued for this shop.");
   if (!name) return fail("Enter your name.");
   if (!code) return fail("Enter a staff code — you'll sign in with it.");
   if (!/^\d{4,8}$/.test(pin)) return fail("PIN must be 4–8 digits.");
@@ -120,11 +134,12 @@ async function runSetup() {
 
   try {
     if (!Backend.ready) await Backend.connect();
-    const staff = await Backend.bootstrap({ name, code, pin, siteName });
+    const staff = await Backend.bootstrap({ name, code, pin, siteName, authCode });
     await Backend.startSync(onSync);
     session = { userId: staff.id, siteId: "" };
     saveSession();
     ui.showSetup = false;
+    if ($("#st-auth")) $("#st-auth").value = "";
     enterApp();
     toast(`Welcome, ${name} — ${siteName} is open for business`);
   } catch (e) {
@@ -306,6 +321,37 @@ async function logout() {
 /* ------------------------------------------------------------
    Shell — role-aware chrome
    ------------------------------------------------------------ */
+function renderUserHeader() {
+  const user = currentUser();
+  if (!user) return;
+  $("#user-name").textContent = user.name;
+  const idCodeEl = $("#user-id-code");
+  if (idCodeEl) idCodeEl.textContent = user.code;
+  const idBadge = $("#user-id-badge");
+  if (idBadge) {
+    idBadge.title = `User ID: ${user.code} · UID: ${user.id} (click to copy)`;
+    idBadge.dataset.code = user.code;
+  }
+  $("#user-meta").innerHTML = roleChip(user.role, user);
+}
+
+function allowedAdminSubtabs() {
+  return Object.keys(ADMIN_SUBTAB_PRIV).filter((sub) => hasPrivilege(ADMIN_SUBTAB_PRIV[sub]));
+}
+
+function renderAdminSubtabs() {
+  if (!isAdmin()) return;
+  const allowed = new Set(allowedAdminSubtabs());
+  $$(".subtab").forEach((b) => {
+    b.hidden = !allowed.has(b.dataset.sub);
+  });
+  if (ui.tab === "admin" && !allowed.has(ui.sub)) {
+    ui.sub = "dash";
+    $$(".subtab").forEach((b) => b.classList.toggle("is-active", b.dataset.sub === ui.sub));
+    $$(".subview").forEach((v) => v.classList.toggle("is-active", v.id === `sub-${ui.sub}`));
+  }
+}
+
 function enterApp() {
   const user = currentUser();
   // Without this the next line throws on a null user, and it throws *after*
@@ -319,8 +365,7 @@ function enterApp() {
   $("#app").hidden = false;
   const admin = isAdmin();
 
-  $("#user-name").textContent = user.name;
-  $("#user-meta").innerHTML = `${esc(user.code)} · ${roleChip(user.role)}`;
+  renderUserHeader();
 
   // tabs by role
   $$(".tab").forEach((b) => {
@@ -336,6 +381,7 @@ function enterApp() {
   if (admin && !["admin", "terminal", "clients"].includes(ui.tab)) ui.tab = "admin";
 
   renderSiteScope();
+  renderAdminSubtabs();
   setTab(ui.tab, ui.sub);
 }
 
@@ -384,7 +430,11 @@ function setTab(tab, sub) {
   const admin = isAdmin();
   const allowed = admin ? ["admin", "terminal", "clients"] : ["terminal", "clients", "credit", "monthend"];
   ui.tab = allowed.includes(tab) ? tab : allowed[0];
-  if (sub) ui.sub = sub;
+  if (sub) {
+    ui.sub = (admin && !hasPrivilege(ADMIN_SUBTAB_PRIV[sub])) ? "dash" : sub;
+  } else if (admin && !hasPrivilege(ADMIN_SUBTAB_PRIV[ui.sub])) {
+    ui.sub = "dash";
+  }
 
   $$(".tab").forEach((b) => {
     const on = b.dataset.tab === ui.tab;
@@ -392,6 +442,7 @@ function setTab(tab, sub) {
     b.setAttribute("aria-selected", on);
   });
   $$(".view").forEach((v) => v.classList.toggle("is-active", v.id === `view-${ui.tab}`));
+  renderAdminSubtabs();
   $$(".subtab").forEach((b) => b.classList.toggle("is-active", b.dataset.sub === ui.sub));
   $$(".subview").forEach((v) => v.classList.toggle("is-active", v.id === `sub-${ui.sub}`));
 
@@ -415,7 +466,9 @@ function renderAll() {
   if (!session) return;
   renderModeChip();
   renderInstall();
+  renderUserHeader();
   renderSiteScope();
+  renderAdminSubtabs();
   if (isAdmin()) {
     renderTiles();
     renderChart();
@@ -520,6 +573,21 @@ function wire() {
     await connectAndRestore();
   });
   $("#btn-logout").addEventListener("click", logout);
+  const idBadgeBtn = $("#user-id-badge");
+  if (idBadgeBtn) {
+    idBadgeBtn.addEventListener("click", () => {
+      const u = currentUser();
+      if (!u) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(u.code).then(
+          () => toast(`Copied User ID: ${u.code}`),
+          () => toast(`User ID: ${u.code}`)
+        );
+      } else {
+        toast(`User ID: ${u.code}`);
+      }
+    });
+  }
 
   // shell
   $$(".tab").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
@@ -593,9 +661,28 @@ function wire() {
 
   // admin: team + sites
   $("#user-form").addEventListener("submit", (e) => { e.preventDefault(); addUser(e.target); });
-  $("#u-role").addEventListener("change", (e) => {
-    $("#u-sites-wrap").hidden = e.target.value === "admin";
-  });
+  $("#u-role").addEventListener("change", () => renderNewUserPrivileges(true));
+  if ($("#u-priv-all")) {
+    $("#u-priv-all").addEventListener("click", () => {
+      $$("#u-privs input[type=checkbox]:not(:disabled)").forEach((c) => { c.checked = true; });
+    });
+  }
+  if ($("#u-priv-none")) {
+    $("#u-priv-none").addEventListener("click", () => {
+      $$("#u-privs input[type=checkbox]:not(:disabled)").forEach((c) => { c.checked = false; });
+    });
+  }
+  if ($("#ue-role")) {
+    $("#ue-role").addEventListener("change", (e) => syncEditUserRole(e.target.value));
+    $("#ue-priv-all").addEventListener("click", () => {
+      $$("#ue-privs input[type=checkbox]:not(:disabled)").forEach((c) => { c.checked = true; });
+    });
+    $("#ue-priv-none").addEventListener("click", () => {
+      $$("#ue-privs input[type=checkbox]:not(:disabled)").forEach((c) => { c.checked = false; });
+    });
+    $("#ue-cancel").addEventListener("click", () => { $("#modal-user-edit").hidden = true; });
+    $("#ue-save").addEventListener("click", saveUserEdit);
+  }
   $("#site-form").addEventListener("submit", (e) => { e.preventDefault(); addSite(e.target); });
 
   // admin: vouchers
@@ -896,6 +983,10 @@ function wire() {
     renderTerminal();
   });
   $$("#pay-seg .seg-btn").forEach((b) => b.addEventListener("click", () => {
+    if (b.disabled) return;
+    if (b.dataset.pay === "credit" && !isAdmin() && !hasPrivilege("sell_credit")) {
+      return toast("Credit sales privilege is disabled for your account", "err");
+    }
     ui.sale.pay = b.dataset.pay;
     $$("#pay-seg .seg-btn").forEach((x) => x.classList.toggle("is-active", x === b));
     $("#credit-warn").hidden = ui.sale.pay !== "credit";
@@ -1039,9 +1130,17 @@ function wire() {
       return renderSales();
     }
 
+    if (action === "edit-user") return openEditUser(id);
+
     if (action === "toggle-user") {
       const u = userById(id);
       if (!u || (session && u.id === session.userId)) return;
+      if (!canManageStaffSecurity(u)) {
+        return toast(
+          isOwnerUser(u) ? `${OWNER_CODE} (Main Organisation Owner) cannot be suspended` : "Only ADM-01 can manage Administrator accounts",
+          "err"
+        );
+      }
       u.status = u.status === "active" ? "inactive" : "active";
       touch("users", u);
       save(); renderAll();
@@ -1050,6 +1149,12 @@ function wire() {
     if (action === "del-user") {
       const u = userById(id);
       if (!u || db.sales.some((s) => s.agentId === id)) return;
+      if (!canManageStaffSecurity(u)) {
+        return toast(
+          isOwnerUser(u) ? `${OWNER_CODE} (Main Organisation Owner) cannot be deleted` : "Only ADM-01 can delete Administrator accounts",
+          "err"
+        );
+      }
       if (!(await confirmDlg(`Remove ${u.name} (${u.code}) from the team?`))) return;
       db.users = db.users.filter((x) => x.id !== id);
       drop("users", id);
@@ -1059,6 +1164,12 @@ function wire() {
     if (action === "reset-pin") {
       const u = userById(id);
       if (!u) return;
+      if (!canManageStaffSecurity(u)) {
+        return toast(
+          isOwnerUser(u) ? `${OWNER_CODE} (Main Organisation Owner) PIN cannot be reset by another user` : "Only ADM-01 can reset an Administrator's PIN",
+          "err"
+        );
+      }
       if (!(await confirmDlg(`Reset the PIN for ${u.name}? A new 4-digit PIN will be shown once.`))) return;
       let pin;
       try {
@@ -1116,7 +1227,15 @@ function wire() {
       save(); renderAll();
       toast(`Voucher ${v.code} purged`);
     }
-    if (action === "show-setup") { ui.showSetup = true; showLogin(); return; }
+    if (action === "show-setup") {
+      if (Backend.shopInitialized !== false) {
+        toast("This shop is already set up. Ask an administrator for an account.", "err");
+        return;
+      }
+      ui.showSetup = true;
+      showLogin();
+      return;
+    }
     if (action === "show-login") { ui.showSetup = false; showLogin(); return; }
     if (action === "diagnose") return runDiagnostics();
     if (action === "retry-connect") {
@@ -1356,7 +1475,16 @@ async function connectAndRestore() {
   // Anything below this point failing must still land on a usable screen.
   try {
     const uid = await Backend.restoreSession();
-    if (!uid) { showLogin(); return; }
+    if (!uid) {
+      await Backend.fetchShopStatus();
+      showLogin();
+      return;
+    }
+
+    // A returning signed-in staff session implies the shop is already initialised.
+    Backend.shopInitialized = true;
+    Backend.setupAuthorized = false;
+    Backend.shopStatusChecked = true;
 
     bootSays("Signing you back in…");
     await Backend.startSync(onSync);

@@ -41,6 +41,19 @@ service cloud.firestore {
     }
     function activeAdmin() { return isAdmin() && amActive(); }
     function activeStaff() { return isStaff() && amActive(); }
+    // ADM-01 is the Main Organisation Owner — verified from the live staff directory.
+    function isOwner() {
+      return activeAdmin()
+             && get(/databases/$(database)/documents/staff/$(uid())).data.code == 'ADM-01';
+    }
+    function isValidStaffPrivileges(d) {
+      return !('privileges' in d)
+        || (
+          d.privileges is list
+          && d.privileges.size() <= 20
+          && (d.privileges.size() == 0 || d.privileges[0] is string)
+        );
+    }
 
     // Deliberately not applied to reads. A suspended till still needs to
     // receive the very update that suspends it — that is how the app knows to
@@ -64,6 +77,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // ---------- first-run setup authorisation: functions only ----------
+    // Holds the salted scrypt hash of the organisation-issued setup code,
+    // its expiry, single-use consumption marker, and brute-force lockout state.
+    // No client (signed-in or anonymous) may ever read or write this collection.
+    match /setupAuth/{docId} {
+      allow read, write: if false;
+    }
+
     // ---------- staff directory ----------
     match /staff/{staffId} {
       allow read: if isStaff();
@@ -72,8 +93,29 @@ service cloud.firestore {
       allow create: if false;
       allow update: if activeAdmin()
                     && unchanged('code')
-                    && request.resource.data.role in ['admin', 'agent'];
-      allow delete: if activeAdmin() && staffId != uid();
+                    && request.resource.data.role in ['admin', 'agent']
+                    && request.resource.data.status in ['active', 'inactive']
+                    && isValidStaffPrivileges(request.resource.data)
+                    && (
+                      // ADM-01 (Main Organisation Owner) can never be demoted, suspended,
+                      // or edited by anyone other than ADM-01 itself.
+                      resource.data.code != 'ADM-01'
+                      || (
+                        isOwner()
+                        && request.resource.data.role == 'admin'
+                        && request.resource.data.status == 'active'
+                      )
+                    )
+                    && (
+                      // Only ADM-01 may promote to admin, demote an admin,
+                      // or modify another admin's privileges or status.
+                      (resource.data.role != 'admin' && request.resource.data.role != 'admin')
+                      || isOwner()
+                    );
+      allow delete: if activeAdmin()
+                    && staffId != uid()
+                    && resource.data.code != 'ADM-01'
+                    && (resource.data.role != 'admin' || isOwner());
     }
 
     // ---------- sites ----------
