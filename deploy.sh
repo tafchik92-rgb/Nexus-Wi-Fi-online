@@ -175,9 +175,12 @@ $FB deploy --only "$TARGETS" --project "$PROJECT" --non-interactive --force
 # policies can strip it — and the failure then looks like a bare "internal".
 if command -v gcloud >/dev/null; then
   say "Ensuring the functions accept callers"
-  for FN in shopstatus bootstrap signin createstaff changepin resetpin; do
-    gcloud functions add-invoker-policy-binding "$FN" \
+  for FN in shopStatus bootstrap signIn createStaff changePin resetPin; do
+    SVC="$(printf '%s' "$FN" | tr '[:upper:]' '[:lower:]')"
+    gcloud functions add-invoker-policy-binding "$FN" --gen2 \
       --region="us-central1" --member="allUsers" --project "$PROJECT" --quiet >/dev/null 2>&1 || true
+    gcloud run services add-iam-policy-binding "$SVC" \
+      --region="us-central1" --member="allUsers" --role="roles/run.invoker" --project "$PROJECT" --quiet >/dev/null 2>&1 || true
   done
   ok "invoker policy checked"
 fi

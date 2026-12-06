@@ -167,7 +167,9 @@ function sanitizePrivileges(role, raw) {
    to hide "set up a new shop" automatically once a shop exists.
    Returns zero staff data, counts, or credentials.
    ------------------------------------------------------------ */
-exports.shopStatus = onCall(guard(async () => {
+const CALL_OPTS = { invoker: "public", cors: true };
+
+exports.shopStatus = onCall(CALL_OPTS, guard(async () => {
   const db = dbf();
   const [staffSnap, setupSnap] = await Promise.all([
     db.collection("staff").limit(1).get(),
@@ -190,7 +192,7 @@ exports.shopStatus = onCall(guard(async () => {
    Requires a valid, unexpired, single-use organisation authorisation
    code (checked server-side) and only works while no staff exist.
    ------------------------------------------------------------ */
-exports.bootstrap = onCall(guard(async (req) => {
+exports.bootstrap = onCall(CALL_OPTS, guard(async (req) => {
   const db = dbf();
   const name = clean(req.data && req.data.name);
   const code = clean(req.data && req.data.code, 12).toUpperCase();
@@ -295,7 +297,7 @@ exports.bootstrap = onCall(guard(async (req) => {
 /* ------------------------------------------------------------
    signIn — the only place a PIN is ever checked
    ------------------------------------------------------------ */
-exports.signIn = onCall(guard(async (req) => {
+exports.signIn = onCall(CALL_OPTS, guard(async (req) => {
   const db = dbf();
   const code = clean(req.data && req.data.code, 12).toUpperCase();
   const pin = req.data && req.data.pin;
@@ -365,7 +367,7 @@ async function requireAdmin(req) {
   return doc;
 }
 
-exports.createStaff = onCall(guard(async (req) => {
+exports.createStaff = onCall(CALL_OPTS, guard(async (req) => {
   const callerDoc = await requireAdmin(req);
   const callerIsOwner = String((callerDoc.data() && callerDoc.data().code) || "").toUpperCase() === OWNER_CODE;
   const db = dbf();
@@ -404,7 +406,7 @@ exports.createStaff = onCall(guard(async (req) => {
 }));
 
 // Change your own PIN — current PIN required.
-exports.changePin = onCall(guard(async (req) => {
+exports.changePin = onCall(CALL_OPTS, guard(async (req) => {
   if (!req.auth) throw new HttpsError("unauthenticated", "Sign in first.");
   const db = dbf();
   const { currentPin, newPin } = req.data || {};
@@ -420,7 +422,7 @@ exports.changePin = onCall(guard(async (req) => {
 }));
 
 // Admin resets someone else's PIN; the generated PIN is returned once.
-exports.resetPin = onCall(guard(async (req) => {
+exports.resetPin = onCall(CALL_OPTS, guard(async (req) => {
   const callerDoc = await requireAdmin(req);
   const callerIsOwner = String((callerDoc.data() && callerDoc.data().code) || "").toUpperCase() === OWNER_CODE;
   const db = dbf();
