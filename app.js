@@ -26,6 +26,7 @@ const ui = {
   cashoutFor: null,
   voidCashout: null,
   expFilters: { q: "", cat: "all", period: "", status: "active" },
+  adminCashAuditFilter: "all",
   voidExpenseId: null,
   editUser: null,
 };
@@ -914,12 +915,25 @@ function wire() {
   $("#voidcash-confirm").addEventListener("click", submitVoidCashout);
   $("#cash-period").addEventListener("change", renderCashLedger);
   $("#cash-agent").addEventListener("change", renderCashLedger);
+  if ($("#admin-cash-audit-filter")) {
+    $("#admin-cash-audit-filter").addEventListener("change", (e) => {
+      ui.adminCashAuditFilter = e.target.value || "all";
+      renderCashLedger();
+    });
+  }
   $("#btn-cash-export").addEventListener("click", exportCashLedgerCSV);
   $("#btn-cash-receive").addEventListener("click", openAdminCashout);
 
   // operational expenses (admin-only)
   if ($("#expense-form")) {
     $("#exp-cat").addEventListener("change", syncExpenseFormCategory);
+    $("#exp-site").addEventListener("change", () => {
+      syncExpenseCashBanner();
+      if ($("#exp-err")) $("#exp-err").hidden = true;
+    });
+    $("#exp-amount").addEventListener("input", () => {
+      if ($("#exp-err")) $("#exp-err").hidden = true;
+    });
     $("#exp-staff").addEventListener("change", (e) => {
       const staff = userById(e.target.value);
       const titleEl = $("#exp-title");

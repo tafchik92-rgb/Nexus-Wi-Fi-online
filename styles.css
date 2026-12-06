@@ -1497,4 +1497,55 @@ html { overflow-x: hidden; }
 .profit-neg { color: var(--bad); font-weight: 700; }
 .exp-cat-name { margin-left: 8px; }
 
-
+/* Admin Cash funding status banner & audit trail */
+.exp-cash-banner {
+  padding: 10px 13px;
+  border: 1px solid var(--line);
+  background: rgba(4, 8, 16, 0.58);
+  border-left: 3px solid var(--ok);
+  margin-bottom: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.exp-cash-banner.is-locked {
+  border-left-color: var(--warn);
+  background: rgba(255, 190, 61, 0.07);
+}
+.exp-cash-banner.is-deficit {
+  border-left-color: var(--bad);
+  background: rgba(255, 92, 106, 0.08);
+}
+.exp-cash-banner-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.exp-cash-banner-lbl {
+  font: 700 10px/1.2 var(--font-ui);
+  letter-spacing: 0.14em;
+  color: var(--ink-3);
+}
+.exp-cash-banner-amt {
+  font: 700 14px/1.1 var(--font-mono);
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
+.exp-cash-banner.is-locked .exp-cash-banner-amt { color: var(--warn); }
+.exp-cash-banner.is-deficit .exp-cash-banner-amt { color: var(--bad); }
+.exp-cash-banner-sub {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.audit-inflow {
+  color: var(--ok);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.audit-deduction {
+  color: var(--warn);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}

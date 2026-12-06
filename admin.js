@@ -1264,43 +1264,45 @@ function renderAdminReports() {
   const period = $("#rep-period").value || monthKey(new Date());
   const site = currentSiteId();
   const overall = buildReport(null, period, site);
-  const expSummary = buildExpenseSummary(period, site);
-  const netProfit = Math.round((overall.totalCashCollected - expSummary.total) * 100) / 100;
+  const adminCash = adminCashPosition(site, period);
+  const stillWithAgents = Math.max(0, Math.round((overall.totalCashCollected - adminCash.received) * 100) / 100);
 
   const periodSales = db.sales.filter((s) => inSite(s, site) && inPeriod(s.soldAt, period) && !isReversed(s));
   const periodCashCounts = countByVoucherGroup(periodSales.filter((s) => s.pay === "cash"));
   const periodCreditCounts = countByVoucherGroup(periodSales.filter((s) => s.pay === "credit"));
-  const periodTotalCounts = countByVoucherGroup(periodSales);
   const openNowCounts = countByVoucherGroup(openAccounts(site).flatMap((x) => accountOpenSales(x.account.id)));
 
   $("#rep-tiles").innerHTML = `
     <div class="tile">
       <p class="tile-label">TOTAL CASH COLLECTED</p>
       <p class="tile-value">${moneyCompact(overall.totalCashCollected)}</p>
-      <p class="tile-sub">SALES ${money(overall.cashSalesTotal)} · SETTLEMENTS ${money(overall.debtCollected)}</p>
+      <p class="tile-sub">SALES ${money(overall.cashSalesTotal)} · SETTLEMENTS ${money(overall.debtCollected)} · WITH AGENTS ${money(stillWithAgents)}</p>
       ${renderTileGroupBreakdown(periodCashCounts, "CASH SALES QTY BY GROUP")}
     </div>
-    <div class="tile ${expSummary.total > 0 ? "tile-warn" : ""}">
-      <p class="tile-label">OPERATING EXPENSES</p>
-      <p class="tile-value">${moneyCompact(expSummary.total)}</p>
-      <p class="tile-sub">${expSummary.count} ENTR${expSummary.count === 1 ? "Y" : "IES"} · SALARIES ${money(expSummary.byCategory.salaries.total)} · PLANS ${money(expSummary.byCategory.data_plan.total)}</p>
+    <div class="tile">
+      <p class="tile-label">CASH RECEIVED (ADMIN)</p>
+      <p class="tile-value">${moneyCompact(adminCash.received)}</p>
+      <p class="tile-sub">${adminCash.cashoutCount} HAND-OVER${adminCash.cashoutCount === 1 ? "" : "S"} RECEIVED FROM AGENTS</p>
     </div>
-    <div class="tile ${netProfit >= 0 ? "tile-hero" : "tile-bad"}">
-      <p class="tile-label">NET PROFIT</p>
-      <p class="tile-value">${moneyCompact(netProfit)}</p>
-      <p class="tile-sub">CASH ${money(overall.totalCashCollected)} − EXPENSES ${money(expSummary.total)}</p>
+    <div class="tile ${adminCash.hasReceivedCash && adminCash.deducted > 0 ? "tile-warn" : ""}">
+      <p class="tile-label">ADMIN EXPENSE DEDUCTIONS</p>
+      <p class="tile-value">${adminCash.hasReceivedCash ? moneyCompact(adminCash.deducted) : "—"}</p>
+      <p class="tile-sub">${adminCash.hasReceivedCash
+        ? `${adminCash.expenseCount} ACTIVE · SALARIES ${money(adminCash.byCategory.salaries.total)} · PLANS ${money(adminCash.byCategory.data_plan.total)}`
+        : "AWAITING CASH RECEIPT FROM AGENTS"}</p>
+    </div>
+    <div class="tile ${!adminCash.hasReceivedCash ? "" : (adminCash.netCash >= 0 ? "tile-hero" : "tile-bad")}">
+      <p class="tile-label">NET ADMIN CASH</p>
+      <p class="tile-value">${adminCash.hasReceivedCash ? moneyCompact(adminCash.netCash) : "$0"}</p>
+      <p class="tile-sub">${adminCash.hasReceivedCash
+        ? `RECEIVED ${money(adminCash.received)} − DEDUCTIONS ${money(adminCash.deducted)}`
+        : "DEDUCTIONS APPLY ONCE CASH IS RECEIVED"}</p>
     </div>
     <div class="tile tile-warn">
       <p class="tile-label">CREDIT ISSUED</p>
       <p class="tile-value">${moneyCompact(overall.creditIssued)}</p>
-      <p class="tile-sub">${overall.creditCount} SALE${overall.creditCount === 1 ? "" : "S"} · ${money(overall.unpaidFromPeriod)} OF IT STILL UNPAID TODAY</p>
+      <p class="tile-sub">${overall.creditCount} CREDIT · ${overall.salesCount} TOTAL TXNS · ${money(overall.unpaidFromPeriod)} UNPAID</p>
       ${renderTileGroupBreakdown(periodCreditCounts, "CREDIT QTY BY GROUP")}
-    </div>
-    <div class="tile">
-      <p class="tile-label">TRANSACTIONS</p>
-      <p class="tile-value">${overall.salesCount}</p>
-      <p class="tile-sub">${overall.cashCount} CASH · ${overall.creditCount} CREDIT</p>
-      ${renderTileGroupBreakdown(periodTotalCounts, "TOTAL QTY BY GROUP")}
     </div>
     <div class="tile tile-warn">
       <p class="tile-label">OUTSTANDING NOW</p>
@@ -1334,29 +1336,42 @@ function renderAdminReports() {
   }
   const expTbody = $("#rep-exp-tbody");
   if (expTbody) {
-    expTbody.innerHTML = EXPENSE_CATEGORY_ORDER.map((cat) => {
-      const info = expSummary.byCategory[cat] || { count: 0, total: 0 };
-      return `<tr>
-        <td>${expenseCategoryChip(cat)} <span class="dim exp-cat-name">${esc(EXPENSE_CATEGORIES[cat].label)}</span></td>
-        <td class="num">${info.count}</td>
-        <td class="num">${money(info.total)}</td>
-      </tr>`;
-    }).join("") + `
-      <tr class="row-total">
-        <td>TOTAL OPERATING EXPENSES</td>
-        <td class="num">${expSummary.count}</td>
-        <td class="num owed-strong">${money(expSummary.total)}</td>
-      </tr>
-      <tr>
-        <td>TOTAL CASH COLLECTED (GROSS INFLOW)</td>
-        <td class="num">${overall.cashCount + overall.paymentsCount}</td>
-        <td class="num strong">${money(overall.totalCashCollected)}</td>
-      </tr>
-      <tr class="row-total">
-        <td>NET PROFIT (CASH COLLECTED − EXPENSES)</td>
-        <td class="num">—</td>
-        <td class="num ${netProfit >= 0 ? "profit-pos" : "profit-neg"}">${money(netProfit)}</td>
-      </tr>`;
+    if (!adminCash.hasReceivedCash) {
+      expTbody.innerHTML = `
+        <tr>
+          <td colspan="3" class="cell-none">NO CASH RECEIVED FROM AGENTS FOR ${esc(fmtMonth(period))} YET — EXPENSE DEDUCTIONS APPLY ON THE ADMIN CASH SIDE ONCE CASH IS RECEIVED.</td>
+        </tr>`;
+    } else {
+      expTbody.innerHTML = `
+        <tr>
+          <td class="strong">CASH RECEIVED FROM AGENTS (ADMIN INFLOW)</td>
+          <td class="num">${adminCash.cashoutCount}</td>
+          <td class="num audit-inflow">+${money(adminCash.received)}</td>
+        </tr>` +
+        EXPENSE_CATEGORY_ORDER.map((cat) => {
+          const info = adminCash.byCategory[cat] || { count: 0, total: 0 };
+          return `<tr>
+            <td>${expenseCategoryChip(cat)} <span class="dim exp-cat-name">${esc(EXPENSE_CATEGORIES[cat].label)}</span></td>
+            <td class="num">${info.count}</td>
+            <td class="num">${info.total > 0 ? `−${money(info.total)}` : money(0)}</td>
+          </tr>`;
+        }).join("") + `
+        <tr class="row-total">
+          <td>TOTAL EXPENSE DEDUCTIONS (ADMIN CASH ONLY)</td>
+          <td class="num">${adminCash.expenseCount}</td>
+          <td class="num owed-strong">−${money(adminCash.deducted)}</td>
+        </tr>
+        <tr class="row-total">
+          <td>NET ADMIN CASH (CASH RECEIVED − EXPENSES)</td>
+          <td class="num">—</td>
+          <td class="num ${adminCash.netCash >= 0 ? "profit-pos" : "profit-neg"}">${money(adminCash.netCash)}</td>
+        </tr>
+        <tr>
+          <td>STILL WITH AGENTS <span class="cell-sub">agent balances are never altered by expenses</span></td>
+          <td class="num">—</td>
+          <td class="num">${money(stillWithAgents)}</td>
+        </tr>`;
+    }
   }
 
   const closings = db.closings
@@ -1385,17 +1400,23 @@ function exportReportCSV() {
       closedLabel(u.id, period, site)]);
   }
   const o = buildReport(null, period, site);
-  const exp = buildExpenseSummary(period, site);
-  const netProfit = Math.round((o.totalCashCollected - exp.total) * 100) / 100;
-  rows.push([], ["TOTAL", "", o.salesCount, o.cashSalesTotal, o.debtCollected,
+  const adminCash = adminCashPosition(site, period);
+  const stillWithAgents = Math.max(0, Math.round((o.totalCashCollected - adminCash.received) * 100) / 100);
+  rows.push([], ["TOTAL (AGENT SIDE — UNAFFECTED BY EXPENSES)", "", o.salesCount, o.cashSalesTotal, o.debtCollected,
     o.totalCashCollected, o.creditIssued, o.unpaidFromPeriod, ""]);
-  rows.push([], ["OPERATING EXPENSES", "Entries", "Amount"]);
-  for (const cat of EXPENSE_CATEGORY_ORDER) {
-    const info = exp.byCategory[cat] || { count: 0, total: 0 };
-    rows.push([EXPENSE_CATEGORIES[cat].label, info.count, info.total]);
+  rows.push([], ["ADMIN CASH & EXPENSE DEDUCTIONS", "Entries", "Amount"]);
+  rows.push(["Cash received from agents (Admin inflow)", adminCash.cashoutCount, adminCash.received]);
+  rows.push(["Still with agents (not yet received)", "", stillWithAgents]);
+  if (adminCash.hasReceivedCash) {
+    for (const cat of EXPENSE_CATEGORY_ORDER) {
+      const info = adminCash.byCategory[cat] || { count: 0, total: 0 };
+      rows.push([EXPENSE_CATEGORIES[cat].label, info.count, -info.total]);
+    }
+    rows.push(["TOTAL EXPENSE DEDUCTIONS (ADMIN CASH ONLY)", adminCash.expenseCount, -adminCash.deducted]);
+    rows.push(["NET ADMIN CASH (CASH RECEIVED - EXPENSE DEDUCTIONS)", "", adminCash.netCash]);
+  } else {
+    rows.push(["Expense deductions", 0, "Awaiting cash receipt from agents"]);
   }
-  rows.push(["TOTAL OPERATING EXPENSES", exp.count, exp.total]);
-  rows.push(["NET PROFIT (CASH COLLECTED - OPERATING EXPENSES)", "", netProfit]);
   downloadCSV(`nexus-pos-report-${period}.csv`, rows);
   toast(`Exported the ${fmtMonth(period)} report`);
 }
@@ -1475,7 +1496,7 @@ function renderCashLedger() {
     <div class="tile ${held > 0 ? "tile-warn" : ""}">
       <p class="tile-label">STILL WITH AGENTS</p>
       <p class="tile-value">${money(held)}</p>
-      <p class="tile-sub">${owing.length} AGENT-MONTH${owing.length === 1 ? "" : "S"} OUTSTANDING</p>
+      <p class="tile-sub">${owing.length} AGENT-MONTH${owing.length === 1 ? "" : "S"} OUTSTANDING · UNAFFECTED BY EXPENSES</p>
     </div>
     <div class="tile">
       <p class="tile-label">HANDED OVER</p>
@@ -1488,9 +1509,12 @@ function renderCashLedger() {
       <p class="tile-sub">CASH SALES · DEBT SETTLEMENTS</p>
     </div>`;
 
-  $("#cash-note").textContent = period
-    ? `Showing ${fmtMonth(period)} only. Clear the month to see every period, including closed ones that still owe.`
-    : "Every month with money in it, newest first. A closed month keeps owing until the cash is handed in — closing freezes the takings, it does not collect them.";
+  const selectedAgent = who ? userById(who) : null;
+  $("#cash-note").textContent = selectedAgent
+    ? `Showing ${selectedAgent.name}'s balance only. Operational expenses never alter agent balances — switch to ALL AGENTS to inspect Admin Cash deductions and the audit trail.`
+    : (period
+      ? `Showing ${fmtMonth(period)} only. Clear the month to see every period, including closed ones that still owe. Expenses never alter agent balances.`
+      : "Every month with money in it, newest first. A closed month keeps owing until the cash is handed in — operational expenses never alter agent balances.");
 
   $("#cash-position-tbody").innerHTML = rows.length === 0
     ? `<tr><td colspan="7" class="empty">Nothing collected yet.</td></tr>`
@@ -1504,6 +1528,117 @@ function renderCashLedger() {
         <td class="num ${r.outstanding > 0 ? "owed-strong" : ""}">${money(r.outstanding)}</td>
         <td>${r.closed ? `<span class="chip chip-ok"><i></i>CLOSED</span>` : `<span class="chip chip-off"><i></i>OPEN</span>`}</td>
       </tr>`).join("");
+
+  // Admin Cash Reconciliation & Audit Trail (shop/site admin side ONLY;
+  // never applies to individual agent balances and only shows expense
+  // deductions once cash has been received from agents).
+  const auditPanel = $("#admin-cash-audit-panel");
+  if (auditPanel) {
+    if (who) {
+      auditPanel.hidden = true;
+    } else {
+      auditPanel.hidden = false;
+      const adminPos = adminCashPosition(site, period);
+      const filterEl = $("#admin-cash-audit-filter");
+      const badgeEl = $("#admin-cash-audit-badge");
+      const tilesEl = $("#admin-cash-tiles");
+      const noteEl = $("#admin-cash-note");
+      const awaitingEl = $("#admin-cash-audit-awaiting");
+      const awaitingMsgEl = $("#admin-cash-awaiting-msg");
+      const wrapEl = $("#admin-cash-audit-wrap");
+      const tbodyEl = $("#admin-cash-audit-tbody");
+
+      if (!adminPos.hasReceivedCash) {
+        if (filterEl) filterEl.hidden = true;
+        if (badgeEl) badgeEl.textContent = "AWAITING CASH RECEIPT";
+        if (tilesEl) { tilesEl.innerHTML = ""; tilesEl.hidden = true; }
+        if (noteEl) { noteEl.textContent = ""; noteEl.hidden = true; }
+        if (wrapEl) wrapEl.hidden = true;
+        if (awaitingEl) awaitingEl.hidden = false;
+        if (awaitingMsgEl) {
+          const scopeText = `${period ? ` for ${fmtMonth(period)}` : ""}${site ? ` at ${siteName(site)}` : ""}`;
+          awaitingMsgEl.textContent =
+            `No cash has been received from agents${scopeText} yet. Expense deductions are recorded and displayed on the admin cash side only once cash is received from an agent.`;
+        }
+      } else {
+        if (filterEl) {
+          filterEl.hidden = false;
+          filterEl.value = ui.adminCashAuditFilter || "all";
+        }
+        if (awaitingEl) awaitingEl.hidden = true;
+        if (tilesEl) {
+          tilesEl.hidden = false;
+          tilesEl.innerHTML = `
+            <div class="tile">
+              <p class="tile-label">ADMIN CASH RECEIVED</p>
+              <p class="tile-value">${money(adminPos.received)}</p>
+              <p class="tile-sub">${adminPos.cashoutCount} HAND-OVER${adminPos.cashoutCount === 1 ? "" : "S"} RECEIVED FROM AGENTS</p>
+            </div>
+            <div class="tile ${adminPos.deducted > 0 ? "tile-warn" : ""}">
+              <p class="tile-label">EXPENSE DEDUCTIONS</p>
+              <p class="tile-value">${money(adminPos.deducted)}</p>
+              <p class="tile-sub">${adminPos.expenseCount} ACTIVE DEDUCTION${adminPos.expenseCount === 1 ? "" : "S"} · ADMIN CASH ONLY</p>
+            </div>
+            <div class="tile ${adminPos.netCash >= 0 ? "tile-hero" : "tile-bad"}">
+              <p class="tile-label">NET ADMIN CASH</p>
+              <p class="tile-value">${money(adminPos.netCash)}</p>
+              <p class="tile-sub">RECEIVED ${money(adminPos.received)} − DEDUCTIONS ${money(adminPos.deducted)}</p>
+            </div>`;
+        }
+        if (noteEl) {
+          noteEl.hidden = false;
+          noteEl.textContent =
+            "Chronological audit trail of cash received from agents (+) and expense deductions (−) on the admin cash side. Voided entries remain struck through with zero balance impact.";
+        }
+
+        const trail = buildAdminCashAuditTrail(site, period);
+        const mode = ui.adminCashAuditFilter || "all";
+        const visible = trail.entries.filter((row) => mode === "all" || row.kind === mode);
+
+        if (badgeEl) {
+          badgeEl.textContent = `${trail.entries.length} AUDIT ENTR${trail.entries.length === 1 ? "Y" : "IES"} · NET ${money(adminPos.netCash)}`;
+        }
+        if (wrapEl) wrapEl.hidden = false;
+        if (tbodyEl) {
+          tbodyEl.innerHTML = visible.length === 0
+            ? `<tr><td colspan="7" class="empty">No matching movements in this filter.</td></tr>`
+            : visible.map((row) => {
+                const isInflow = row.kind === "inflow";
+                const typeChipHtml = isInflow
+                  ? `<span class="chip chip-ok"><i></i>CASH RECEIVED</span>`
+                  : expenseCategoryChip(row.category);
+                const siteLabel = row.siteId ? siteName(row.siteId) : "GENERAL (ALL SITES)";
+                const amtText = isInflow ? `+${money(row.amount)}` : `−${money(row.amount)}`;
+                const amtClass = isInflow ? "audit-inflow" : "audit-deduction";
+                const balText = row.voidedAt ? "—" : money(row.runningBalance);
+                const balClass = row.voidedAt ? "dim" : (row.runningBalance < 0 ? "profit-neg" : "strong");
+                const methodLabel = PAY_METHODS[row.method] || String(row.method || "CASH").toUpperCase();
+                return `
+                  <tr class="${row.voidedAt ? "row-reversed" : ""}">
+                    <td class="cell-date">${fmtDateTime(row.timestamp)}<span class="cell-sub">${esc(fmtMonth(row.period))}</span></td>
+                    <td>${typeChipHtml}</td>
+                    <td>
+                      <span class="strong">${esc(row.title)}</span>
+                      ${row.subtitle ? `<span class="cell-sub">${esc(row.subtitle)}</span>` : ""}
+                      ${row.reference ? `<span class="cell-sub mono">Ref: ${esc(row.reference)}</span>` : ""}
+                      ${row.voidedAt ? `<span class="rev-note">VOIDED by ${esc(row.voidedByName || "—")} — ${esc(row.voidReason || "")}</span>` : ""}
+                    </td>
+                    <td>${esc(siteLabel)}</td>
+                    <td class="num ${amtClass}">${amtText}</td>
+                    <td class="num ${balClass}">${balText}</td>
+                    <td>${esc(row.actor)}<span class="cell-sub">${esc(methodLabel)}${isInflow ? (row.actorRole === "admin" ? " · admin receipt" : " · agent hand-over") : " · admin expense"}</span></td>
+                  </tr>`;
+              }).join("") + `
+              <tr class="row-total">
+                <td colspan="4">RECONCILED ADMIN CASH (${money(adminPos.received)} RECEIVED − ${money(adminPos.deducted)} EXPENSES)</td>
+                <td class="num">—</td>
+                <td class="num ${adminPos.netCash >= 0 ? "profit-pos" : "profit-neg"}">${money(adminPos.netCash)}</td>
+                <td><span class="cell-sub">AGENT BALANCES UNAFFECTED</span></td>
+              </tr>`;
+        }
+      }
+    }
+  }
 
   const ledger = db.cashouts
     .filter((c) => (!site || (c.siteId || "") === site)
@@ -1621,24 +1756,58 @@ function exportCashLedgerCSV() {
                 && (!period || c.period === period))
     .slice().sort((a, b) => (a.handedOverAt < b.handedOverAt ? 1 : -1));
 
-  downloadCSV(`nexus-pos-cashouts-${period || "all"}.csv`, [
-    ["NEXUS//POS cash hand-over ledger"],
+  const csvRows = [
+    ["NEXUS//POS cash hand-over & admin cash audit ledger"],
     ["Site", site ? siteName(site) : "ALL SITES"],
     ["Period", period ? fmtMonth(period) : "ALL PERIODS"],
     ["Generated", new Date().toISOString()],
     [],
-    ["POSITION"],
+    ["AGENT CASH POSITION (UNAFFECTED BY EXPENSES)"],
     ["Agent", "Code", "Site", "Month", "Collected", "Handed over", "Still held", "Month status"],
     ...rows.map((r) => [r.user.name, r.user.code, siteName(r.siteId), r.period,
       r.due, r.handedOver, r.outstanding, r.closed ? "CLOSED" : "OPEN"]),
     [],
-    ["LEDGER"],
+    ["HAND-OVER LEDGER"],
     ["When", "Agent", "Site", "Covers", "Amount", "Method", "Reference", "Recorded by", "Role", "Voided", "Void reason"],
     ...ledger.map((c) => [c.handedOverAt, c.userName, siteName(c.siteId), c.period,
       c.amount, PAY_METHODS[c.method] || c.method, c.reference || "",
       c.recordedByName, c.recordedByRole, c.voidedAt || "", c.voidReason || ""]),
-  ]);
-  toast("Exported the cash-out ledger");
+  ];
+
+  if (!who) {
+    const adminPos = adminCashPosition(site, period);
+    if (adminPos.hasReceivedCash) {
+      const trail = buildAdminCashAuditTrail(site, period);
+      csvRows.push(
+        [],
+        ["ADMIN CASH RECONCILIATION"],
+        ["Cash received from agents", adminPos.received],
+        ["Expense deductions (admin cash only)", -adminPos.deducted],
+        ["Net admin cash", adminPos.netCash],
+        [],
+        ["ADMIN CASH AUDIT TRAIL"],
+        ["When", "Type", "Category", "Description / Source", "Site", "Month", "Amount", "Running Admin Cash", "Method", "Reference", "Recorded by", "Voided at", "Void reason"],
+        ...trail.entries.map((e) => [
+          e.timestamp,
+          e.kind === "inflow" ? "CASH RECEIVED" : "EXPENSE DEDUCTION",
+          e.kind === "inflow" ? "HAND-OVER" : ((EXPENSE_CATEGORIES[e.category] && EXPENSE_CATEGORIES[e.category].label) || e.category),
+          e.title,
+          e.siteId ? siteName(e.siteId) : "GENERAL (ALL SITES)",
+          e.period,
+          e.kind === "inflow" ? e.amount : -e.amount,
+          e.voidedAt ? "" : e.runningBalance,
+          PAY_METHODS[e.method] || e.method,
+          e.reference || "",
+          e.actor,
+          e.voidedAt || "",
+          e.voidReason || "",
+        ])
+      );
+    }
+  }
+
+  downloadCSV(`nexus-pos-cashouts-${period || "all"}.csv`, csvRows);
+  toast("Exported the cash & admin audit ledger");
 }
 
 /* ------------------------------------------------------------
@@ -1722,9 +1891,44 @@ function filteredExpenses() {
     || String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
 }
 
+function syncExpenseCashBanner() {
+  const banner = $("#exp-cash-banner");
+  if (!banner) return;
+  const siteId = ($("#exp-site") && $("#exp-site").value) || "";
+  const pool = adminCashAvailableForExpense(siteId);
+  const scopeLabel = siteId ? siteName(siteId) : "ALL SITES / GENERAL";
+
+  banner.classList.remove("is-locked", "is-deficit");
+  if (!pool.hasReceivedCash) {
+    banner.classList.add("is-locked");
+    banner.innerHTML = `
+      <div class="exp-cash-banner-top">
+        <span class="exp-cash-banner-lbl">ADMIN CASH RECEIVED (${esc(scopeLabel)})</span>
+        <span class="exp-cash-banner-amt">$0.00 · LOCKED</span>
+      </div>
+      <div class="exp-cash-banner-sub">No cash has been received from agents${siteId ? ` for ${esc(siteName(siteId))}` : ""} yet. Receive cash under <b>CASH</b> before recording expense deductions. Agent balances are never altered.</div>`;
+  } else if (pool.rawAvailable <= 0) {
+    banner.classList.add("is-deficit");
+    banner.innerHTML = `
+      <div class="exp-cash-banner-top">
+        <span class="exp-cash-banner-lbl">AVAILABLE ADMIN CASH (${esc(scopeLabel)})</span>
+        <span class="exp-cash-banner-amt">${money(pool.rawAvailable)}</span>
+      </div>
+      <div class="exp-cash-banner-sub">Received: ${money(pool.siteReceived)} · Already deducted: ${money(pool.siteExpenses)}. Receive more cash from agents before recording additional expenses.</div>`;
+  } else {
+    banner.innerHTML = `
+      <div class="exp-cash-banner-top">
+        <span class="exp-cash-banner-lbl">AVAILABLE ADMIN CASH (${esc(scopeLabel)})</span>
+        <span class="exp-cash-banner-amt">${money(pool.available)}</span>
+      </div>
+      <div class="exp-cash-banner-sub">Received from agents: ${money(pool.siteReceived)} · Deducted: ${money(pool.siteExpenses)} · Deductions apply to Admin Cash only.</div>`;
+  }
+}
+
 function renderExpenses() {
   if (!$("#sub-expenses")) return;
   renderExpenseFormSelectors();
+  syncExpenseCashBanner();
   const staffWrap = $("#exp-staff-wrap");
   const catSel = $("#exp-cat");
   if (staffWrap && catSel) staffWrap.hidden = catSel.value !== "salaries";
@@ -1735,15 +1939,25 @@ function renderExpenses() {
 
   // KPI tiles reflect active expenses in the selected period + site scope
   const kpiSummary = buildExpenseSummary(f.period || "", site);
+  const adminCash = adminCashPosition(site, f.period || "");
   const byCat = kpiSummary.byCategory;
   const periodLabel = f.period ? fmtMonth(f.period) : "ALL MONTHS";
   const scopeLabel = site ? siteName(site) : "ALL SITES + GENERAL";
 
   $("#exp-tiles").innerHTML = `
-    <div class="tile ${kpiSummary.total > 0 ? "tile-warn" : ""}">
-      <p class="tile-label">TOTAL EXPENSES</p>
+    <div class="tile ${adminCash.hasReceivedCash && kpiSummary.total > 0 ? "tile-warn" : ""}">
+      <p class="tile-label">ADMIN EXPENSE DEDUCTIONS</p>
       <p class="tile-value">${money(kpiSummary.total)}</p>
-      <p class="tile-sub">${kpiSummary.count} ACTIVE ENTR${kpiSummary.count === 1 ? "Y" : "IES"} · ${esc(periodLabel)}</p>
+      <p class="tile-sub">${adminCash.hasReceivedCash
+        ? `${kpiSummary.count} ACTIVE · FROM ${money(adminCash.received)} ADMIN CASH (${esc(periodLabel)})`
+        : `AWAITING CASH RECEIPT FROM AGENTS (${esc(periodLabel)})`}</p>
+    </div>
+    <div class="tile ${!adminCash.hasReceivedCash ? "" : (adminCash.netCash >= 0 ? "tile-hero" : "tile-bad")}">
+      <p class="tile-label">NET ADMIN CASH</p>
+      <p class="tile-value">${adminCash.hasReceivedCash ? money(adminCash.netCash) : "$0"}</p>
+      <p class="tile-sub">${adminCash.hasReceivedCash
+        ? `RECEIVED ${money(adminCash.received)} − EXPENSES ${money(adminCash.deducted)}`
+        : "RECEIVE CASH UNDER CASH TAB FIRST"}</p>
     </div>
     <div class="tile">
       <p class="tile-label">AGENT SALARIES</p>
@@ -1751,14 +1965,9 @@ function renderExpenses() {
       <p class="tile-sub">${byCat.salaries.count} PAYROLL RECORD${byCat.salaries.count === 1 ? "" : "S"} · ${esc(scopeLabel)}</p>
     </div>
     <div class="tile">
-      <p class="tile-label">PLANS &amp; LICENSES</p>
-      <p class="tile-value">${money(byCat.data_plan.total + byCat.licenses.total)}</p>
-      <p class="tile-sub">DATA ${money(byCat.data_plan.total)} · LICENSES ${money(byCat.licenses.total)}</p>
-    </div>
-    <div class="tile">
-      <p class="tile-label">HARDWARE &amp; OTHER</p>
-      <p class="tile-value">${money(byCat.hardware.total + byCat.other.total)}</p>
-      <p class="tile-sub">HW ${money(byCat.hardware.total)} · OTHER ${money(byCat.other.total)}</p>
+      <p class="tile-label">PLANS, LICENSES &amp; OTHER</p>
+      <p class="tile-value">${money(byCat.data_plan.total + byCat.licenses.total + byCat.hardware.total + byCat.other.total)}</p>
+      <p class="tile-sub">PLANS ${money(byCat.data_plan.total)} · LIC ${money(byCat.licenses.total)} · HW/OTH ${money(byCat.hardware.total + byCat.other.total)}</p>
     </div>`;
 
   const catSummaryEl = $("#exp-cat-summary");
@@ -1817,7 +2026,14 @@ function renderExpenses() {
 }
 
 function submitExpense(form) {
-  if (!isAdmin()) return toast("Administrators only", "err");
+  const errEl = $("#exp-err");
+  const showErr = (msg) => {
+    if (errEl) { errEl.textContent = msg; errEl.hidden = false; }
+    toast(msg, "err");
+  };
+  if (errEl) errEl.hidden = true;
+
+  if (!isAdmin()) return showErr("Administrators only.");
   const category = $("#exp-cat").value;
   const staffId = category === "salaries" ? ($("#exp-staff").value || "") : "";
   const title = $("#exp-title").value.trim();
@@ -1830,9 +2046,13 @@ function submitExpense(form) {
   const notes = $("#exp-notes").value.trim();
   const recurring = $("#exp-recurring").checked;
 
-  if (!title) return toast("Enter an expense description or payee", "err");
-  if (!/^\d{4}-\d{2}$/.test(period)) return toast("Choose a valid accounting month", "err");
-  if (!(amount > 0)) return toast("Enter an amount greater than $0", "err");
+  if (!title) return showErr("Enter an expense description or payee.");
+  if (!/^\d{4}-\d{2}$/.test(period)) return showErr("Choose a valid accounting month.");
+  if (!(amount > 0)) return showErr("Enter an amount greater than $0.");
+
+  // Expenses may only be recorded against Admin Cash already received from agents.
+  const funding = validateExpenseAgainstAdminCash(siteId, amount);
+  if (!funding.ok) return showErr(funding.reason);
 
   const spentAt = /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
     ? new Date(`${dateStr}T12:00:00`).toISOString()
@@ -1844,7 +2064,7 @@ function submitExpense(form) {
     method, reference, recurring, notes,
     byUserId: me ? me.id : Backend.uid,
   });
-  if (!exp) return toast("Could not record expense", "err");
+  if (!exp) return showErr("Could not record expense against Admin Cash.");
 
   $("#exp-title").value = "";
   $("#exp-amount").value = "";
@@ -1860,7 +2080,7 @@ function submitExpense(form) {
   }
 
   renderAll();
-  toast(`Recorded ${money(exp.amount)} · ${exp.title} (${fmtMonth(exp.period)})`);
+  toast(`Deducted ${money(exp.amount)} from Admin Cash · ${exp.title} (${fmtMonth(exp.period)})`);
 }
 
 function openVoidExpense(id) {
@@ -1902,10 +2122,33 @@ function renderRepeatExpenseCandidates() {
   const prev = prevMonthKey(targetPeriod);
   const site = currentSiteId();
   const candidates = recurringExpenseCandidates(targetPeriod, site);
+  const pool = adminCashAvailableForExpense(site);
 
   $("#repeatexp-sub").textContent =
     `CARRYING RECURRING ITEMS FROM ${fmtMonth(prev)} INTO ${fmtMonth(targetPeriod)}${site ? ` (${siteName(site)})` : ""}`;
   $("#repeatexp-err").hidden = true;
+
+  const banner = $("#repeatexp-cash-banner");
+  if (banner) {
+    banner.classList.remove("is-locked", "is-deficit");
+    if (!pool.hasReceivedCash) {
+      banner.classList.add("is-locked");
+      banner.innerHTML = `
+        <div class="exp-cash-banner-top">
+          <span class="exp-cash-banner-lbl">AVAILABLE ADMIN CASH</span>
+          <span class="exp-cash-banner-amt">$0.00 · LOCKED</span>
+        </div>
+        <div class="exp-cash-banner-sub">Receive cash from agents under <b>CASH</b> before logging recurring expense deductions.</div>`;
+    } else {
+      if (pool.rawAvailable <= 0) banner.classList.add("is-deficit");
+      banner.innerHTML = `
+        <div class="exp-cash-banner-top">
+          <span class="exp-cash-banner-lbl">AVAILABLE ADMIN CASH${site ? ` (${esc(siteName(site))})` : " (ALL SITES)"}</span>
+          <span class="exp-cash-banner-amt">${money(pool.rawAvailable)}</span>
+        </div>
+        <div class="exp-cash-banner-sub">Received: ${money(pool.siteReceived)} · Already deducted: ${money(pool.siteExpenses)} · Agent balances are never altered.</div>`;
+    }
+  }
 
   const list = $("#repeatexp-list");
   const empty = $("#repeatexp-empty");
@@ -1953,10 +2196,12 @@ function openRepeatExpensesModal() {
 function submitRepeatExpenses() {
   if (!isAdmin()) return toast("Administrators only", "err");
   const targetPeriod = $("#repeatexp-period").value || monthKey(new Date());
-  if (!/^\d{4}-\d{2}$/.test(targetPeriod)) {
-    $("#repeatexp-err").textContent = "Select a valid target month.";
+  const showErr = (msg) => {
+    $("#repeatexp-err").textContent = msg;
     $("#repeatexp-err").hidden = false;
-    return;
+  };
+  if (!/^\d{4}-\d{2}$/.test(targetPeriod)) {
+    return showErr("Select a valid target month.");
   }
 
   const site = currentSiteId();
@@ -1965,9 +2210,34 @@ function submitRepeatExpenses() {
   const selected = $$(".repeat-exp-cb:checked", $("#repeatexp-list"));
 
   if (!selected.length) {
-    $("#repeatexp-err").textContent = "Select at least one expense to record.";
-    $("#repeatexp-err").hidden = false;
-    return;
+    return showErr("Select at least one expense to record.");
+  }
+
+  // Validate all selected amounts and verify Admin Cash funding across the
+  // entire batch (both per-site and shop-wide) before recording anything.
+  const plan = [];
+  const perSiteTotals = new Map();
+  let grandTotal = 0;
+  for (const cb of selected) {
+    const src = byId.get(cb.dataset.id);
+    if (!src) continue;
+    const amtInput = $(`#rep-amt-${src.id}`);
+    const amount = Math.round(parseFloat(amtInput ? amtInput.value : src.amount) * 100) / 100;
+    if (!(amount > 0)) {
+      return showErr(`Enter a valid positive amount for "${src.title}".`);
+    }
+    const itemSite = src.siteId || "";
+    perSiteTotals.set(itemSite, Math.round(((perSiteTotals.get(itemSite) || 0) + amount) * 100) / 100);
+    grandTotal = Math.round((grandTotal + amount) * 100) / 100;
+    plan.push({ src, amount });
+  }
+
+  const shopCheck = validateExpenseAgainstAdminCash("", grandTotal);
+  if (!shopCheck.ok) return showErr(shopCheck.reason);
+  for (const [sId, sTotal] of perSiteTotals.entries()) {
+    if (!sId) continue;
+    const sCheck = validateExpenseAgainstAdminCash(sId, sTotal);
+    if (!sCheck.ok) return showErr(sCheck.reason);
   }
 
   const me = currentUser();
@@ -1977,16 +2247,7 @@ function submitRepeatExpenses() {
     : new Date(`${targetPeriod}-01T12:00:00`).toISOString();
 
   let added = 0;
-  for (const cb of selected) {
-    const src = byId.get(cb.dataset.id);
-    if (!src) continue;
-    const amtInput = $(`#rep-amt-${src.id}`);
-    const amount = parseFloat(amtInput ? amtInput.value : src.amount);
-    if (!(amount > 0)) {
-      $("#repeatexp-err").textContent = `Enter a valid positive amount for "${src.title}".`;
-      $("#repeatexp-err").hidden = false;
-      return;
-    }
+  for (const { src, amount } of plan) {
     const created = recordExpense({
       category: src.category,
       title: src.title,
@@ -2010,7 +2271,7 @@ function submitRepeatExpenses() {
     if ($("#exp-f-period")) $("#exp-f-period").value = targetPeriod;
   }
   renderAll();
-  toast(`Carried forward ${added} recurring expense${added === 1 ? "" : "s"} into ${fmtMonth(targetPeriod)}`);
+  toast(`Deducted ${added} recurring expense${added === 1 ? "" : "s"} from Admin Cash for ${fmtMonth(targetPeriod)}`);
 }
 
 function exportExpensesCSV() {

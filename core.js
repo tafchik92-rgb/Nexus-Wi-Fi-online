@@ -1225,11 +1225,187 @@ function recurringExpenseCandidates(targetPeriod, siteId = "") {
     || String(a.title || "").localeCompare(String(b.title || "")));
 }
 
+/* --- admin cash pool & audit trail ----------------------------
+   Expenses NEVER alter agent balances: cashPosition() only uses
+   sales, debt settlements, and agent hand-overs. Operational
+   expenses are funded strictly from Admin Cash once cash has been
+   received from agents (live cashouts), with a chronological
+   audit trail showing inflows, deductions, voids, and running
+   admin cash balance.
+   ------------------------------------------------------------ */
+function adminCashReceived(siteId = "", period = "") {
+  const total = cashoutsFor(null, period, siteId)
+    .reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+  return Math.round(total * 100) / 100;
+}
+
+function adminCashPosition(siteId = "", period = "") {
+  const liveInflows = cashoutsFor(null, period, siteId);
+  const received = Math.round(
+    liveInflows.reduce((sum, c) => sum + (Number(c.amount) || 0), 0) * 100
+  ) / 100;
+  const expSummary = buildExpenseSummary(period, siteId);
+  const expenses = expSummary.total;
+  const hasReceivedCash = received > 0;
+  // Expense deductions only apply and display on the admin cash side once
+  // cash has been received from agents in this scope.
+  const deducted = hasReceivedCash ? expenses : 0;
+  const netCash = hasReceivedCash
+    ? Math.round((received - expenses) * 100) / 100
+    : 0;
+  return {
+    siteId: siteId || "",
+    period: period || "",
+    received,
+    cashoutCount: liveInflows.length,
+    expenses,
+    expenseCount: expSummary.count,
+    byCategory: expSummary.byCategory,
+    hasReceivedCash,
+    deducted,
+    netCash,
+  };
+}
+
+// Available received Admin Cash that can fund a new expense in `siteId`.
+// General expenses (siteId === "") draw from the shop-wide received cash pool.
+// Site-allocated expenses require received cash at that site AND within the
+// overall shop-wide available Admin Cash pool.
+function adminCashAvailableForExpense(siteId = "") {
+  const cleanSite = String(siteId || "").trim();
+  const shop = adminCashPosition("", "");
+  const site = cleanSite ? adminCashPosition(cleanSite, "") : shop;
+  const rawAvailable = cleanSite
+    ? Math.round(Math.min(site.netCash, shop.netCash) * 100) / 100
+    : shop.netCash;
+  return {
+    siteId: cleanSite,
+    siteReceived: site.received,
+    shopReceived: shop.received,
+    siteExpenses: site.expenses,
+    shopExpenses: shop.expenses,
+    siteNet: site.netCash,
+    shopNet: shop.netCash,
+    hasReceivedCash: site.received > 0 && shop.received > 0,
+    available: Math.max(0, rawAvailable),
+    rawAvailable,
+  };
+}
+
+function validateExpenseAgainstAdminCash(siteId, amount) {
+  const value = Math.round(Number(amount) * 100) / 100;
+  const pool = adminCashAvailableForExpense(siteId);
+  if (!(value > 0)) {
+    return { ok: false, reason: "Enter an amount greater than $0.", pool };
+  }
+  if (!pool.hasReceivedCash) {
+    const scopeText = pool.siteId ? ` for ${siteName(pool.siteId)}` : "";
+    return {
+      ok: false,
+      reason: `No cash has been received from agents${scopeText} yet. Receive cash under Admin → CASH before recording expense deductions.`,
+      pool,
+    };
+  }
+  if (value > pool.available + 0.001) {
+    const scopeText = pool.siteId ? ` for ${siteName(pool.siteId)}` : "";
+    return {
+      ok: false,
+      reason: `Expense (${money(value)}) exceeds available Admin Cash${scopeText} (${money(pool.available)}). Receive more cash from agents first.`,
+      pool,
+    };
+  }
+  return { ok: true, reason: "", pool };
+}
+
+function buildAdminCashAuditTrail(siteId = "", period = "") {
+  const inflows = (db.cashouts || [])
+    .filter((c) => (!siteId || (c.siteId || "") === siteId)
+                && (!period || c.period === period))
+    .map((c) => ({
+      id: c.id,
+      kind: "inflow",
+      timestamp: c.handedOverAt || "",
+      period: c.period || "",
+      siteId: c.siteId || "",
+      amount: Number(c.amount) || 0,
+      signedDelta: c.voidedAt ? 0 : (Number(c.amount) || 0),
+      method: c.method || "cash",
+      reference: c.reference || "",
+      title: `Cash received from ${c.userName || "Agent"}`,
+      subtitle: c.recordedByRole === "admin"
+        ? `Received by ${c.recordedByName || "Admin"} (admin)`
+        : `Handed over by ${c.recordedByName || c.userName || "Agent"}`,
+      actor: c.recordedByName || "—",
+      actorRole: c.recordedByRole || "agent",
+      voidedAt: c.voidedAt || "",
+      voidedByName: c.voidedByName || "",
+      voidReason: c.voidReason || "",
+      raw: c,
+    }));
+
+  const deductions = (db.expenses || [])
+    .filter((e) => (!siteId || (e.siteId || "") === siteId)
+                && (!period || e.period === period))
+    .map((e) => ({
+      id: e.id,
+      kind: "deduction",
+      category: e.category || "other",
+      timestamp: e.createdAt || e.spentAt || "",
+      spentAt: e.spentAt || e.createdAt || "",
+      period: e.period || "",
+      siteId: e.siteId || "",
+      amount: Number(e.amount) || 0,
+      signedDelta: e.voidedAt ? 0 : -(Number(e.amount) || 0),
+      method: e.method || "cash",
+      reference: e.reference || "",
+      title: e.title || "Expense",
+      subtitle: [
+        e.staffName ? `Staff: ${e.staffName} · agent balance unaffected` : "",
+        e.notes || "",
+      ].filter(Boolean).join(" · "),
+      actor: e.recordedByName || "Admin",
+      actorRole: "admin",
+      voidedAt: e.voidedAt || "",
+      voidedByName: e.voidedByName || "",
+      voidReason: e.voidReason || "",
+      raw: e,
+    }));
+
+  // Compute running balance oldest -> newest so each live row reflects the
+  // exact Admin Cash balance after that event, then display newest-first.
+  const asc = [...inflows, ...deductions].sort((a, b) =>
+    String(a.timestamp).localeCompare(String(b.timestamp))
+    || (a.kind === "inflow" ? -1 : 1)
+    || String(a.id).localeCompare(String(b.id))
+  );
+
+  let running = 0;
+  for (const row of asc) {
+    if (!row.voidedAt) {
+      running = Math.round((running + row.signedDelta) * 100) / 100;
+      row.runningBalance = running;
+    } else {
+      row.runningBalance = null;
+    }
+  }
+
+  return {
+    entries: asc.reverse(),
+    endingBalance: running,
+  };
+}
+
 function recordExpense({ category, title, staffId, siteId, period, spentAt, amount, method, reference, recurring, notes, byUserId }) {
   const cat = EXPENSE_CATEGORIES[category] ? category : "other";
   const cleanTitle = String(title || "").trim().slice(0, 120);
   const value = Math.round(Number(amount) * 100) / 100;
+  const cleanSiteId = String(siteId || "").slice(0, 64);
   if (!cleanTitle || !(value > 0)) return null;
+
+  // Enforce received-cash gate at the ledger layer: expenses may only be
+  // recorded against Admin Cash already received from agents.
+  const funding = validateExpenseAgainstAdminCash(cleanSiteId, value);
+  if (!funding.ok) return null;
 
   const cleanPeriod = /^\d{4}-\d{2}$/.test(String(period || ""))
     ? String(period)
@@ -1245,7 +1421,7 @@ function recordExpense({ category, title, staffId, siteId, period, spentAt, amou
     title: cleanTitle,
     staffId: staff ? staff.id : "",
     staffName: staff ? String(staff.name || "").slice(0, 80) : "",
-    siteId: String(siteId || "").slice(0, 64),
+    siteId: cleanSiteId,
     period: cleanPeriod,
     spentAt: spentAt || now,
     amount: value,

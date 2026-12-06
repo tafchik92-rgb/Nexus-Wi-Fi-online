@@ -513,12 +513,12 @@
           </section>
           <section class="panel">
             <header class="panel-head">
-              <h2>OPERATING EXPENSES &amp; NET PROFIT</h2>
+              <h2>ADMIN CASH &amp; EXPENSE DEDUCTIONS</h2>
               <span class="panel-note" id="rep-exp-badge"></span>
             </header>
             <div class="table-wrap">
               <table class="grid-table">
-                <thead><tr><th>EXPENSE CATEGORY</th><th class="num">ENTRIES</th><th class="num">AMOUNT</th></tr></thead>
+                <thead><tr><th>LINE ITEM / EXPENSE CATEGORY</th><th class="num">ENTRIES</th><th class="num">AMOUNT</th></tr></thead>
                 <tbody id="rep-exp-tbody"></tbody>
               </table>
             </div>
@@ -535,11 +535,12 @@
         </div>
 
         <!-- Cash-outs: the reconciliation ledger. What each agent collected,
-             what they have actually handed in, and what is still with them. -->
+             what they have actually handed in, what is still with them, and the
+             Admin Cash side (received inflows minus expense deductions). -->
         <div id="sub-cash" class="subview">
           <section class="panel">
             <header class="panel-head">
-              <h2>CASH POSITION</h2>
+              <h2>AGENT CASH POSITION</h2>
               <div class="panel-actions">
                 <select class="field" id="cash-agent" aria-label="Agent"></select>
                 <input type="month" id="cash-period" class="field" aria-label="Period" />
@@ -547,12 +548,48 @@
                 <button class="btn btn-primary btn-xs" id="btn-cash-receive">▼ RECEIVE CASH</button>
               </div>
             </header>
-            <div id="cash-tiles" class="tiles"></div>
+            <div id="cash-tiles" class="tiles tiles-3"></div>
             <p class="hint" id="cash-note"></p>
             <div class="table-wrap">
               <table class="grid-table">
                 <thead><tr><th>AGENT</th><th>SITE</th><th>MONTH</th><th class="num">COLLECTED</th><th class="num">HANDED OVER</th><th class="num">STILL HELD</th><th>STATUS</th></tr></thead>
                 <tbody id="cash-position-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel" id="admin-cash-audit-panel">
+            <header class="panel-head">
+              <h2>ADMIN CASH RECONCILIATION &amp; AUDIT TRAIL</h2>
+              <div class="panel-actions">
+                <span class="panel-note" id="admin-cash-audit-badge"></span>
+                <select class="field" id="admin-cash-audit-filter" aria-label="Filter admin cash audit trail">
+                  <option value="all">ALL MOVEMENTS</option>
+                  <option value="inflow">CASH RECEIVED ONLY</option>
+                  <option value="deduction">EXPENSE DEDUCTIONS ONLY</option>
+                </select>
+              </div>
+            </header>
+            <div id="admin-cash-tiles" class="tiles tiles-3"></div>
+            <p class="hint" id="admin-cash-note"></p>
+            <div id="admin-cash-audit-awaiting" class="empty" hidden>
+              <p class="empty-title">AWAITING CASH RECEIPT FROM AGENTS</p>
+              <p class="empty-sub" id="admin-cash-awaiting-msg">Expense deductions are recorded and displayed on the admin cash side only once cash is received from an agent.</p>
+            </div>
+            <div class="table-wrap table-tall" id="admin-cash-audit-wrap">
+              <table class="grid-table" id="admin-cash-audit-table">
+                <thead>
+                  <tr>
+                    <th>WHEN</th>
+                    <th>TYPE</th>
+                    <th>SOURCE / DESCRIPTION</th>
+                    <th>SITE</th>
+                    <th class="num">AMOUNT</th>
+                    <th class="num">ADMIN CASH BAL</th>
+                    <th>AUDIT / RECORDED BY</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-cash-audit-tbody"></tbody>
               </table>
             </div>
           </section>
@@ -578,6 +615,7 @@
             <section class="panel">
               <header class="panel-head"><h2>RECORD EXPENSE</h2></header>
               <form id="expense-form" class="stack" autocomplete="off">
+                <div id="exp-cash-banner" class="exp-cash-banner"></div>
                 <label class="lbl" for="exp-cat">CATEGORY</label>
                 <select class="field" id="exp-cat" required>
                   <option value="salaries">AGENT SALARIES</option>
@@ -587,7 +625,7 @@
                   <option value="other">OTHER EXPENSES</option>
                 </select>
                 <div id="exp-staff-wrap">
-                  <label class="lbl" for="exp-staff">STAFF / AGENT <span class="dim">— optional</span></label>
+                  <label class="lbl" for="exp-staff">STAFF / AGENT <span class="dim">— label only, never alters agent balance</span></label>
                   <select class="field" id="exp-staff"></select>
                 </div>
                 <label class="lbl" for="exp-title">DESCRIPTION / PAYEE</label>
@@ -623,8 +661,9 @@
                 <label class="lbl" for="exp-notes">NOTES <span class="dim">— optional</span></label>
                 <input class="field" id="exp-notes" maxlength="240" placeholder="Vendor, plan tier, serial…" />
                 <label class="check"><input type="checkbox" id="exp-recurring" checked /> Recurring monthly expense (for Repeat Monthly)</label>
-                <button class="btn btn-primary" type="submit">＋ RECORD EXPENSE</button>
-                <p class="hint">Entries are append-only for audit accuracy. Mistakes can be voided with a reason rather than edited or deleted.</p>
+                <p class="login-err" id="exp-err" hidden></p>
+                <button class="btn btn-primary" id="exp-submit-btn" type="submit">＋ RECORD EXPENSE</button>
+                <p class="hint">Deducted strictly from received Admin Cash — never alters agent balances. Entries are append-only; mistakes can be voided with a reason.</p>
               </form>
             </section>
 
@@ -1106,6 +1145,7 @@
         </div>
       </header>
       <p class="modal-sub" id="repeatexp-sub">CARRY FORWARD RECURRING SALARIES, DATA PLANS &amp; LICENSES</p>
+      <div id="repeatexp-cash-banner" class="exp-cash-banner"></div>
       <div id="repeatexp-list" class="repeat-exp-list"></div>
       <div id="repeatexp-empty" class="empty" hidden>
         <p class="empty-title">NO RECURRING ITEMS TO CARRY FORWARD</p>
